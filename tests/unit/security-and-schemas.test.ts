@@ -9,7 +9,7 @@ import {
 
 describe("Security headers & sanitization", () => {
   it("sets strict production security headers including HSTS, Firebase CSP, and frame protections", () => {
-    const headers = buildSecurityHeaders({ isDev: false });
+    const headers = buildSecurityHeaders({ isDev: false, nonce: "abc123nonce" });
 
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(headers["X-Frame-Options"]).toBe("DENY");
@@ -18,6 +18,8 @@ describe("Security headers & sanitization", () => {
     expect(headers["Content-Security-Policy"]).toContain("object-src 'none'");
     expect(headers["Content-Security-Policy"]).toContain("frame-ancestors 'none'");
     expect(headers["Content-Security-Policy"]).toContain("https://identitytoolkit.googleapis.com");
+    expect(headers["Content-Security-Policy"]).toContain("'nonce-abc123nonce' 'strict-dynamic'");
+    expect(headers["Content-Security-Policy"]).not.toContain("script-src 'self' 'unsafe-inline'");
     expect(headers["Content-Security-Policy"]).not.toContain("unsafe-eval");
   });
 

@@ -2,7 +2,12 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
-import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
+import {
+  getToken as getAppCheckToken,
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  type AppCheck,
+} from "firebase/app-check";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "",
@@ -30,7 +35,7 @@ let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
 let cachedStorage: FirebaseStorage | null = null;
-let appCheckInitialized = false;
+let cachedAppCheck: AppCheck | null = null;
 
 function getFirebaseAppInstance(): FirebaseApp | null {
   if (!isFirebaseClientConfigured()) return null;
@@ -69,22 +74,37 @@ export function getFirebaseStorage(): FirebaseStorage | null {
 }
 
 /**
- * Initializes Firebase App Check (reCAPTCHA v3) in the browser only when configured.
+ * Initializes Firebase App Check (reCAPTCHA v3) in the browser when configured.
  */
-export function initAppCheckIfConfigured(): void {
-  if (typeof window === "undefined" || appCheckInitialized) return;
+export function initAppCheckIfConfigured(): AppCheck | null {
+  if (typeof window === "undefined") return null;
+  if (cachedAppCheck) return cachedAppCheck;
   const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
   const app = getFirebaseAppInstance();
-  if (!app || !siteKey) return;
+  if (!app || !siteKey) return null;
 
   try {
-    initializeAppCheck(app, {
+    cachedAppCheck = initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(siteKey),
       isTokenAutoRefreshEnabled: true,
     });
-    appCheckInitialized = true;
+    return cachedAppCheck;
   } catch {
-    // Do not block authentication if App Check reCAPTCHA fails to initialize
+    return null;
+  }
+}
+
+/**
+ * Returns a fresh Firebase App Check token for attaching `X-Firebase-AppCheck` to API calls.
+ */
+export async function getClientAppCheckToken(): Promise<string | null> {
+  const instance = initAppCheckIfConfigured();
+  if (!instance) return null;
+  try {
+    const result = await getAppCheckToken(instance, false);
+    return result.token || null;
+  } catch {
+    return null;
   }
 }
 

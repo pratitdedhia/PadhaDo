@@ -6,8 +6,10 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  Globe,
   LogOut,
   Settings,
+  Shield,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -22,6 +24,7 @@ interface AppShellProps {
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Subjects", icon: BookOpen },
+  { href: "/library", label: "Library", icon: Globe },
   { href: "/progress", label: "Progress", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -35,7 +38,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { signOut, isAdmin } = useAuth();
 
   async function handleLogout() {
     await signOut();
@@ -73,6 +76,16 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {isAdmin && (
+              <Link
+                href="/admin"
+                aria-label="Moderation queue"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-border bg-surface-elevated px-2.5 text-xs font-semibold text-accent hover:border-accent/60"
+              >
+                <Shield className="h-4 w-4" />
+                <span className="hidden sm:inline">Admin</span>
+              </Link>
+            )}
             <ThemeToggle />
             <button
               type="button"
@@ -94,12 +107,13 @@ export function AppShell({
         aria-label="App navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bg/95 px-2 py-1.5 backdrop-blur"
       >
-        <div className="mx-auto grid max-w-2xl grid-cols-3 gap-1">
+        <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
               pathname === item.href ||
-              (item.href === "/dashboard" && pathname.startsWith("/subjects/"));
+              (item.href === "/dashboard" && pathname.startsWith("/subjects/")) ||
+              (item.href === "/library" && pathname.startsWith("/library/"));
             return (
               <Link
                 key={item.href}

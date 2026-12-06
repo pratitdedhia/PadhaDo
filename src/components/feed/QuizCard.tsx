@@ -87,7 +87,7 @@ export function QuizCard({
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -121,9 +121,9 @@ export function QuizCard({
                         }
                         className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                           isCorrect
-                            ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
+                            ? "border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
                             : isWrongChosen
-                              ? "border-rose-500 bg-rose-500/15 text-rose-300"
+                              ? "border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300"
                               : isChosen
                                 ? "border-accent bg-accent/15 text-text"
                                 : "border-border bg-surface text-text-muted hover:text-text"

@@ -31,6 +31,14 @@ export async function DELETE(
     .doc(subjectId);
   const docRef = subjectRef.collection("documents").doc(id);
 
+  const subjSnap = await subjectRef.get();
+  if (subjSnap.exists && subjSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library subjects are read-only." },
+      { status: 403 }
+    );
+  }
+
   const docSnap = await docRef.get();
   if (!docSnap.exists) {
     return NextResponse.json({ error: "Document not found." }, { status: 404 });

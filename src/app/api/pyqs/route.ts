@@ -3,6 +3,7 @@ import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
+import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
 export async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -18,26 +19,32 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid subject." }, { status: 400 });
   }
 
-  const subjectRef = ctx.db
-    .collection("users")
-    .doc(ctx.user.uid)
-    .collection("subjects")
-    .doc(subjectId);
+  const resolved = await resolveAccessibleSubject(ctx.db, ctx.user.uid, subjectId);
+  if (resolved.status === "not_found") {
+    return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+  if (resolved.status === "pack_removed") {
+    return NextResponse.json({ papers: [], questions: [], packRemoved: true });
+  }
 
   const [papersSnap, questionsSnap] = await Promise.all([
-    subjectRef.collection("papers").get(),
-    subjectRef.collection("questions").get(),
+    resolved.isLinked
+      ? Promise.resolve(null)
+      : resolved.contentRef.collection("papers").get(),
+    resolved.contentRef.collection("questions").get(),
   ]);
 
-  const papers = papersSnap.docs.map((p) => {
-    const d = p.data();
-    return {
-      id: p.id,
-      documentId: String(d.documentId ?? p.id),
-      year: typeof d.year === "number" ? d.year : null,
-      title: String(d.title ?? "Past Paper"),
-    };
-  });
+  const papers = papersSnap
+    ? papersSnap.docs.map((p) => {
+        const d = p.data();
+        return {
+          id: p.id,
+          documentId: String(d.documentId ?? p.id),
+          year: typeof d.year === "number" ? d.year : null,
+          title: String(d.title ?? "Past Paper"),
+        };
+      })
+    : [];
 
   const questions = questionsSnap.docs.map((q) => {
     const d = q.data();

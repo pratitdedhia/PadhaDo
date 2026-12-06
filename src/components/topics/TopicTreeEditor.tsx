@@ -196,7 +196,7 @@ export function TopicTreeEditor({
       </div>
 
       {!hasProcessedFiles && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 p-4 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <p className="flex-1 leading-relaxed">
             {totalFileCount > 0
               ? `You have ${totalFileCount} uploaded file${totalFileCount === 1 ? "" : "s"} waiting to be processed. Open Upload Files and tap Retry on a file (or re-upload) so we can read it first.`
@@ -204,7 +204,7 @@ export function TopicTreeEditor({
           </p>
           <Link
             href={`/subjects/${subjectId}/upload`}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-400/20 px-3 font-semibold text-amber-100 hover:bg-amber-400/30"
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 font-semibold text-amber-950 hover:bg-amber-500/30 dark:bg-amber-400/20 dark:text-amber-100 dark:hover:bg-amber-400/30"
           >
             <Upload className="h-3.5 w-3.5" />
             {totalFileCount > 0 ? "Process Files" : "Upload Files"}
@@ -215,7 +215,7 @@ export function TopicTreeEditor({
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
         >
           {error}
         </div>

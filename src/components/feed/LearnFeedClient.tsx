@@ -265,9 +265,14 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
     };
   }, [currentTopic, activeQuiz, offlineMode, lessonsByTopic, authedFetch, subjectId]);
 
+  const speechSessionRef = useRef(0);
+  const speechOffsetRef = useRef(0);
+  const speechTextRef = useRef("");
+
   // Stop speech when navigating away
   useEffect(() => {
     return () => {
+      speechSessionRef.current += 1;
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -275,10 +280,53 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
   }, [currentIdx]);
 
   const stopSpeech = useCallback(() => {
+    speechSessionRef.current += 1;
+    speechOffsetRef.current = 0;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setSpeaking(false);
+  }, []);
+
+  const speakAtRate = useCallback((fullText: string, offset: number, rate: number) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    const safeOffset = Math.max(0, Math.min(offset, fullText.length));
+    const remainingText = fullText.slice(safeOffset).trimStart();
+    const trimmedDelta = fullText.slice(safeOffset).length - remainingText.length;
+    const baseOffset = safeOffset + trimmedDelta;
+    if (!remainingText) {
+      setSpeaking(false);
+      speechOffsetRef.current = 0;
+      return;
+    }
+
+    const sessionId = ++speechSessionRef.current;
+    speechTextRef.current = fullText;
+
+    const utterance = new SpeechSynthesisUtterance(remainingText);
+    utterance.rate = rate;
+    utterance.onboundary = (event) => {
+      if (speechSessionRef.current !== sessionId) return;
+      if (typeof event.charIndex === "number") {
+        speechOffsetRef.current = baseOffset + event.charIndex;
+      }
+    };
+    utterance.onend = () => {
+      if (speechSessionRef.current !== sessionId) return;
+      speechOffsetRef.current = 0;
+      setSpeaking(false);
+    };
+    utterance.onerror = () => {
+      if (speechSessionRef.current !== sessionId) return;
+      speechOffsetRef.current = 0;
+      setSpeaking(false);
+    };
+
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+    setSpeaking(true);
   }, []);
 
   function toggleSpeech() {
@@ -293,13 +341,23 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
     const textToRead = `${currentLesson.title}. ${
       isFlipped ? currentLesson.examAnswer : currentLesson.simpleExplanation
     }`;
-    const utterance = new SpeechSynthesisUtterance(textToRead);
-    utterance.rate = speechRate;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-    setSpeaking(true);
+    speechOffsetRef.current = 0;
+    speakAtRate(textToRead, 0, speechRate);
+  }
+
+  function cycleSpeechRate() {
+    const nextRate =
+      speechRate === 1 ? 1.25 : speechRate === 1.25 ? 1.5 : speechRate === 1.5 ? 0.85 : 1;
+    setSpeechRate(nextRate);
+    if (speaking && currentLesson) {
+      const isFlipped = currentTopic ? Boolean(flippedMap[currentTopic.id]) : false;
+      const fullText =
+        speechTextRef.current ||
+        `${currentLesson.title}. ${
+          isFlipped ? currentLesson.examAnswer : currentLesson.simpleExplanation
+        }`;
+      speakAtRate(fullText, speechOffsetRef.current, nextRate);
+    }
   }
 
   const goNext = useCallback(async () => {
@@ -510,7 +568,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
 
           <div className="flex items-center gap-2 text-xs text-text-muted">
             {offlineMode && (
-              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                 Offline
               </span>
             )}
@@ -602,13 +660,13 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSpeechRate((r) =>
-                          r === 1 ? 1.25 : r === 1.25 ? 1.5 : r === 1.5 ? 0.85 : 1
-                        )
-                      }
-                      aria-label="Change narration speed"
-                      className="min-h-[40px] rounded-xl border border-border bg-bg px-2 text-xs font-semibold text-text-muted"
+                      onClick={cycleSpeechRate}
+                      aria-label={`Change narration speed (currently ${speechRate}x)`}
+                      className={`min-h-[40px] rounded-xl border px-2 text-xs font-semibold ${
+                        speechRate !== 1
+                          ? "border-accent/40 bg-accent/10 text-accent"
+                          : "border-border bg-bg text-text-muted"
+                      }`}
                     >
                       {speechRate}x
                     </button>
@@ -625,13 +683,13 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                   <div className="h-20 w-full animate-pulse rounded-2xl bg-surface-elevated" />
                 </div>
               ) : lessonError && !currentLesson ? (
-                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-300">
+                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-300">
                   {lessonError}
                 </div>
               ) : currentLesson ? (
                 <div className="space-y-3">
                   {currentLesson.insufficientMaterial && (
-                    <div className="flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    <div className="flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
                         Your uploaded files had limited details on this topic, so no
@@ -705,7 +763,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                   type="button"
                   disabled={offlineMode}
                   onClick={() => handleProgressAction("mark_revision")}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-200 disabled:opacity-50"
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-900 dark:text-amber-200 disabled:opacity-50"
                 >
                   <RotateCcw className="h-4 w-4" />
                   Need revision

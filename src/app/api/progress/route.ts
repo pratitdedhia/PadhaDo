@@ -30,9 +30,22 @@ export async function GET(request: NextRequest) {
   }> = [];
 
   for (const sDoc of subjectsSnap.docs) {
-    const subjectName = String(sDoc.data().name ?? "Subject");
+    const sData = sDoc.data();
+    const subjectName = String(sData.name ?? "Subject");
+    const isLinked = sData.sourceType === "linked" && typeof sData.packId === "string" && sData.packId;
+    let topicSourceRef = sDoc.ref;
+
+    if (isLinked) {
+      const packRef = ctx.db.collection("publicPacks").doc(String(sData.packId));
+      const packSnap = await packRef.get();
+      if (!packSnap.exists || packSnap.data()?.visibilityStatus !== "active") {
+        continue;
+      }
+      topicSourceRef = packRef;
+    }
+
     const [topicsSnap, progSnap] = await Promise.all([
-      sDoc.ref.collection("topics").where("level", "==", "topic").get(),
+      topicSourceRef.collection("topics").where("level", "==", "topic").get(),
       sDoc.ref.collection("progress").get(),
     ]);
 

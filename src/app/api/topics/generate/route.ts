@@ -4,7 +4,12 @@ import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
-import { consumeDailyQuota, DAILY_CAPS } from "@/lib/security/rate-limit";
+import {
+  checkDailyQuota,
+  consumeDailyQuota,
+  DAILY_CAPS,
+  refundDailyQuota,
+} from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { aiTopicOutlineSchema } from "@/lib/validation/phase2-3";
 import { sanitizePlainText } from "@/lib/security/sanitize";
@@ -47,6 +52,12 @@ export async function POST(request: NextRequest) {
   if (!subjSnap.exists) {
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
   }
+  if (subjSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library subjects are read-only." },
+      { status: 403 }
+    );
+  }
   const subjectName = String(subjSnap.data()?.name ?? "Subject");
 
   const chunksSnap = await subjectRef.collection("chunks").limit(120).get();
@@ -57,15 +68,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const quota = await consumeDailyQuota(
+  const quota = await checkDailyQuota(
     ctx.user.uid,
-    "aiCalls",
+    "lessonGenerations",
     1,
-    DAILY_CAPS.aiCalls
+    DAILY_CAPS.lessonGenerations
   );
   if (!quota.allowed) {
     return NextResponse.json(
-      { error: "Daily AI limit reached. Please try again tomorrow." },
+      { error: "Daily AI lesson limit reached. Please try again tomorrow." },
       { status: 429 }
     );
   }
@@ -85,6 +96,8 @@ export async function POST(request: NextRequest) {
     )
     .join("\n\n---\n\n");
 
+  let chargedGeneration = false;
+
   try {
     const ai = getAIProvider();
     const outline = await ai.generateJSON({
@@ -99,6 +112,14 @@ export async function POST(request: NextRequest) {
       untrustedContext: sampleContext,
       schema: aiTopicOutlineSchema,
     });
+
+    await consumeDailyQuota(
+      ctx.user.uid,
+      "lessonGenerations",
+      1,
+      DAILY_CAPS.lessonGenerations
+    );
+    chargedGeneration = true;
 
     // Replace previous outline & unlink stale question mappings before recompute
     const [existingTopics, existingQuestions] = await Promise.all([
@@ -176,6 +197,11 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, unitsCreated: outline.units.length });
   } catch {
+    if (chargedGeneration) {
+      await refundDailyQuota(ctx.user.uid, "lessonGenerations", 1).catch(
+        () => undefined
+      );
+    }
     return NextResponse.json(
       { error: "Could not build your topic map right now. Please try again." },
       { status: 500 }

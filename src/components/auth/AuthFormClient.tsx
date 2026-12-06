@@ -250,7 +250,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
         {error && (
           <div
             role="alert"
-            className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+            className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -259,7 +259,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
         {info && (
           <div
             role="status"
-            className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300"
+            className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300"
           >
             {info}
           </div>

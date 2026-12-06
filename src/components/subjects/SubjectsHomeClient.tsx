@@ -7,12 +7,14 @@ import {
   BookOpen,
   Calendar,
   ChevronRight,
+  Globe,
   Plus,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { OnboardingFlow } from "@/components/auth/OnboardingFlow";
+import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
@@ -22,6 +24,10 @@ export interface SubjectItem {
   name: string;
   examDate: string | null;
   documentCount: number;
+  sourceType?: "owned" | "linked";
+  packId?: string | null;
+  packLicense?: string | null;
+  packStatus?: "active" | "removed" | null;
   createdAt: string;
 }
 
@@ -160,24 +166,37 @@ export function SubjectsHomeClient() {
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+          className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
         >
           {error}
         </div>
       )}
 
+      <div className="mb-3">
+        <VerifiedEmailBanner actionLabel="upload files, publish, or use the Public Library" />
+      </div>
+
       <div className="mb-4 flex items-center justify-between gap-2">
         <p className="text-sm text-text-muted">
           Pick a subject to upload notes, check important topics, or start learning.
         </p>
-        <button
-          type="button"
-          onClick={() => setSheetOpen(true)}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-95"
-        >
-          <Plus className="h-4 w-4" />
-          New Subject
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            href="/library"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border bg-surface-elevated px-3 text-xs font-semibold text-text hover:border-accent/60"
+          >
+            <Globe className="h-4 w-4 text-accent" />
+            Library
+          </Link>
+          <button
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-95"
+          >
+            <Plus className="h-4 w-4" />
+            New Subject
+          </button>
+        </div>
       </div>
 
       {subjects.length === 0 ? (
@@ -211,24 +230,41 @@ export function SubjectsHomeClient() {
                 className="flex min-h-[48px] flex-1 items-center justify-between gap-3 rounded-xl px-2 py-1 hover:bg-surface-elevated/60"
               >
                 <div>
-                  <p className="text-base font-semibold">{subject.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-base font-semibold">{subject.name}</p>
+                    {subject.sourceType === "linked" && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          subject.packStatus === "removed"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-accent/15 text-accent"
+                        }`}
+                      >
+                        {subject.packStatus === "removed" ? "Pack removed" : "Shared pack"}
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-0.5 flex items-center gap-1.5 text-xs text-text-muted">
                     <Calendar className="h-3.5 w-3.5" />
                     {subject.examDate
                       ? `Exam: ${subject.examDate}`
-                      : `${subject.documentCount} files uploaded`}
+                      : subject.sourceType === "linked"
+                        ? subject.packLicense || "Linked from Public Library"
+                        : `${subject.documentCount} files uploaded`}
                   </p>
                 </div>
                 <ChevronRight className="h-5 w-5 shrink-0 text-text-muted" />
               </Link>
 
-              <Link
-                href={`/subjects/${subject.id}/upload`}
-                aria-label={`Upload files for ${subject.name}`}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-surface-elevated text-text hover:border-accent/60"
-              >
-                <Upload className="h-4 w-4" />
-              </Link>
+              {subject.sourceType !== "linked" && (
+                <Link
+                  href={`/subjects/${subject.id}/upload`}
+                  aria-label={`Upload files for ${subject.name}`}
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-surface-elevated text-text hover:border-accent/60"
+                >
+                  <Upload className="h-4 w-4" />
+                </Link>
+              )}
 
               <button
                 type="button"

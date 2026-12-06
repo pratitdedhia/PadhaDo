@@ -1,9 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  /* Nonce-based strict CSP requires dynamic per-request rendering rather than static PPR/cacheComponents */
   turbopack: {
     rules: {
       "*.css": {

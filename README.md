@@ -39,14 +39,25 @@ Mobile-first PWA where students upload their college notes and past-year questio
    | `GEMINI_API_KEY` | Server | Server-only Gemini API key |
    | `GEMINI_MODEL` | Server | Default `gemini-3.5-flash-lite` |
    | `GEMINI_EMBEDDING_MODEL` | Server | Default `gemini-embedding-001` |
+   | `APP_CHECK_ENFORCED` | Server | Set `"true"` in production to require `X-Firebase-AppCheck` tokens |
+   | `TRUSTED_PROXY_PLATFORM` | Server | `"vercel"` (default), `"cloudflare"`, or `"firebase"` for IP rate limits |
 
 3. **Firebase Console Setup (`padhado-ed5b3`)**:
    - **Authentication → Sign-in method**: enable **Email/Password** and **Google**; add `localhost` and `127.0.0.1` to **Authorized domains**.
-   - **Firestore Database**: create database and deploy rules + vector/composite indexes:
+   - **Firestore Database (Required Indexes & Rules)**: create a Firestore database and deploy `firestore.rules` + `firestore.indexes.json` (**required** before vector search `findNearest` works):
      ```bash
      npx firebase-tools deploy --only firestore:rules,firestore:indexes --project padhado-ed5b3
      ```
-   - **App Check** *(recommended for production)*: register reCAPTCHA v3 in Firebase Console → App Check and set `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
+   - **Firestore TTL Policy for Rate Limits**: in Google Cloud / Firebase Console (**Firestore → Time-to-live**), create a TTL policy on collection group `_rateLimits` targeting field `expiresAt` so expired rate-limit bucket documents are automatically purged.
+   - **App Check (reCAPTCHA v3)** *(enforce in production)*:
+     1. In Firebase Console → **Build → App Check → Apps**, register your web app with **reCAPTCHA v3** (site key -> `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`, secret key in Firebase App Check) and set a token TTL (e.g., 1 hour).
+     2. In **App Check → APIs**, enforce App Check on **Cloud Firestore** and **Authentication**.
+     3. Set `APP_CHECK_ENFORCED=true` in production environment variables so API routes also verify `X-Firebase-AppCheck`.
+   - **Admin Moderator Claims**:
+     Assign moderator custom claims strictly from the server CLI (never from web UI):
+     ```bash
+     node scripts/set-admin-claim.mjs --email moderator@example.com
+     ```
 
 4. **Run the app**:
    ```bash
@@ -77,15 +88,17 @@ Mobile-first PWA where students upload their college notes and past-year questio
 - [x] **Input & File Content Validation**: Zod schemas on every API route; magic-byte + OOXML internal inspection (`detectFileTypeByContent`), 25 MB/file and 20 files/subject caps.
 - [x] **Prompt-Injection Defence & Grounding**: Document text wrapped in `<UNTRUSTED_STUDY_MATERIAL>` delimiters with explicit ignore-instructions directives, zero model tools/secrets, `sourceCitations` (`file + page`) required, and `insufficientMaterial` handling.
 - [x] **Rate Limiting & Daily Caps**: Transactional Firestore rate limits (`_rateLimits/{hash}`) per-IP and per-user, plus daily AI/upload quotas (`users/{uid}/usage/{date}`).
-- [x] **Security Headers**: Strict CSP (allowing Firebase/Google Sign-In & local PDF worker), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP, and production HSTS in `src/proxy.ts`.
-- [x] **Account Export & Permanent Deletion**: Full JSON data export (`/api/account/export`) and recursive Firestore + optional Storage + Firebase Auth deletion (`/api/account`).
+- [x] **Security Headers**: Nonce-based script CSP (`'strict-dynamic'`, zero `'unsafe-inline'` scripts) per request via `src/proxy.ts` + `src/app/layout.tsx`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP, and production HSTS.
+- [x] **Verified Email, App Check & Admin Claims**: Uploads, Public Library browsing/publishing/importing enforce `email_verified`; `APP_CHECK_ENFORCED` verifies `X-Firebase-AppCheck`; `/admin` and `/api/admin/*` require custom claim `admin === true`.
+- [x] **Public Library Opt-In & Moderation**: `publicPacks` is client deny-all (`allow read, write: if false`), snapshots copy allowlisted fields only (no emails, UIDs, or filenames), linked subjects share pack content without duplicating chunks, and distinct-reporter auto-hide + admin takedown protect users.
+- [x] **Structured Security Audit Logs & `SECURITY.md`**: Auth failures, rate-limit hits, library publish/unpublish/import/report events, and admin moderation actions log structured redacted events; threat model & disclosure documented in [SECURITY.md](SECURITY.md).
+- [x] **Account Export & Permanent Deletion**: Full JSON data export (`/api/account/export`) and recursive Firestore + optional Storage + Firebase Auth deletion (`/api/account`), plus local IndexedDB & Cache Storage cleanup on sign-out/deletion.
 - [x] **No Secrets in Repo or Client Code**: Verified by automated unit audit (`tests/unit/firebase-security-audit.test.ts`); no document contents or tokens logged.
 
 ---
 
-## Known Limitations & Next Steps
+## Known Limitations & Operational Notes
 
-- **Firestore Emulator Tests Require Java**: `tests/rules/firestore.rules.test.ts` is written for `@firebase/rules-unit-testing`, but running `npm run test:rules` locally requires Java JDK 11+ installed on the host machine.
-- **Spark Plan Raw File Retention**: On the free Spark plan (`NEXT_PUBLIC_ENABLE_FIREBASE_STORAGE=false`), raw PDF/image binaries are parsed client-side / in memory rather than retained in Cloud Storage; retrying a file from a previous browser session prompts re-selecting the local file. Upgrading to Blaze and setting `NEXT_PUBLIC_ENABLE_FIREBASE_STORAGE=true` enables `storage.rules` retention.
-- **Firestore Vector Index Build Time & Quotas**: Vector `findNearest` queries require `firestore.indexes.json` deployed (with a same-user in-process cosine fallback if the index is still building or running in an emulator), and Spark plan caps Firestore at 50k reads / 20k writes / 1 GiB storage per day.
-- **Suggested Next Steps**: Enable App Check enforcement in Firebase Console before public launch, add Playwright authenticated E2E tests using Firebase Auth Emulator, and add PNG fallback icons alongside the SVG PWA icons for older iOS Safari versions.
+- **Spark Plan Raw File Retention**: On the free Spark plan (`NEXT_PUBLIC_ENABLE_FIREBASE_STORAGE=false`), raw PDF/image binaries are parsed client-side / in memory rather than retained in Cloud Storage; retrying a file from a previous browser session prompts re-selecting the local file.
+- **Firestore Indexes & Quotas**: Vector `findNearest` queries and Public Library filters require `firestore.indexes.json` deployed (outside emulators, unindexed vector search fails closed with `"Search index is not ready"`). Spark plan caps Firestore at 50k reads / 20k writes / 1 GiB storage per day.
+- **Editable Fork Step**: Linked library subjects are read-only; *"Make my own editable copy"* is proposed cleanly as a later step once chunked copy quotas are budgeted.

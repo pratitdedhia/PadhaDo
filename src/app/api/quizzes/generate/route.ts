@@ -1,10 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
-import { consumeDailyQuota, DAILY_CAPS } from "@/lib/security/rate-limit";
+import {
+  checkDailyQuota,
+  consumeDailyQuota,
+  DAILY_CAPS,
+  refundDailyQuota,
+} from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
-import { searchSubjectChunks } from "@/lib/vector/search";
+import { searchSubjectChunks, VectorIndexNotReadyError } from "@/lib/vector/search";
 import { aiQuizOutputSchema, quizGenerateSchema } from "@/lib/validation/phase4-5";
+import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
 export async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -38,14 +44,21 @@ export async function POST(request: NextRequest) {
   }
 
   const { subjectId, topicIds } = parsed.data;
-  const subjectRef = ctx.db
-    .collection("users")
-    .doc(ctx.user.uid)
-    .collection("subjects")
-    .doc(subjectId);
+  const resolved = await resolveAccessibleSubject(ctx.db, ctx.user.uid, subjectId);
+  if (resolved.status === "not_found") {
+    return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+  if (resolved.status === "pack_removed") {
+    return NextResponse.json(
+      { error: "This pack was removed by its author or moderators." },
+      { status: 410 }
+    );
+  }
+
+  const { subjectRef, contentRef, isLinked, packId, packData } = resolved;
 
   const topicDocs = await Promise.all(
-    topicIds.map((id) => subjectRef.collection("topics").doc(id).get())
+    topicIds.map((id) => contentRef.collection("topics").doc(id).get())
   );
   const validTopics = topicDocs
     .filter((d) => d.exists)
@@ -55,45 +68,79 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "No topics found for quiz." }, { status: 404 });
   }
 
-  const quota = await consumeDailyQuota(
-    ctx.user.uid,
-    "aiCalls",
-    2,
-    DAILY_CAPS.aiCalls
-  );
-  if (!quota.allowed) {
+  const [embedQuota, lessonQuota] = await Promise.all([
+    checkDailyQuota(
+      ctx.user.uid,
+      "embeddingCalls",
+      1,
+      DAILY_CAPS.embeddingCalls
+    ),
+    checkDailyQuota(
+      ctx.user.uid,
+      "lessonGenerations",
+      1,
+      DAILY_CAPS.lessonGenerations
+    ),
+  ]);
+  if (!embedQuota.allowed || !lessonQuota.allowed) {
     return NextResponse.json(
-      { error: "Daily AI limit reached. Please try again tomorrow." },
+      { error: "Daily AI study limit reached. Please try again tomorrow." },
       { status: 429 }
     );
   }
 
+  let chargedEmbedding = false;
+  let chargedGeneration = false;
+
   try {
     const ai = getAIProvider();
-    const queryText = validTopics.map((t) => t.title).join(", ");
-    const [qVec] = await ai.embedText([queryText]);
+    let contextText = "";
 
-    const chunks = await searchSubjectChunks({
-      db: ctx.db,
-      uid: ctx.user.uid,
-      subjectId,
-      queryEmbedding: qVec,
-      limit: 6,
-    });
+    if (isLinked && packData?.includeNoteText === false) {
+      const lessonSnaps = await Promise.all(
+        validTopics.map((t) => contentRef.collection("lessons").doc(t.id).get())
+      );
+      contextText = lessonSnaps
+        .filter((s) => s.exists)
+        .map((s) => {
+          const d = s.data() || {};
+          return `[Topic: ${String(d.title ?? "")}]\n${String(d.simpleExplanation ?? "")}\n${String(d.examAnswer ?? "")}`;
+        })
+        .join("\n\n---\n\n");
+    } else {
+      const queryText = validTopics.map((t) => t.title).join(", ");
+      const [qVec] = await ai.embedText([queryText]);
+      await consumeDailyQuota(
+        ctx.user.uid,
+        "embeddingCalls",
+        1,
+        DAILY_CAPS.embeddingCalls
+      );
+      chargedEmbedding = true;
 
-    if (chunks.length === 0) {
+      const chunks = await searchSubjectChunks({
+        db: ctx.db,
+        uid: ctx.user.uid,
+        subjectId,
+        packId,
+        queryEmbedding: qVec,
+        limit: 6,
+      });
+
+      contextText = chunks
+        .map(
+          (c) =>
+            `[Source: ${isLinked ? "Shared Notes" : c.documentName}, p.${c.pageNumber}]\n${c.text.slice(0, 600)}`
+        )
+        .join("\n\n---\n\n");
+    }
+
+    if (!contextText) {
       return NextResponse.json(
         { error: "Not enough processed study material to generate a quiz yet." },
         { status: 400 }
       );
     }
-
-    const contextText = chunks
-      .map(
-        (c) =>
-          `[Source: ${c.documentName}, p.${c.pageNumber}]\n${c.text.slice(0, 600)}`
-      )
-      .join("\n\n---\n\n");
 
     const topicCatalog = validTopics.map((t) => `${t.id}: ${t.title}`).join("\n");
 
@@ -108,6 +155,14 @@ export async function POST(request: NextRequest) {
       untrustedContext: contextText,
       schema: aiQuizOutputSchema,
     });
+
+    await consumeDailyQuota(
+      ctx.user.uid,
+      "lessonGenerations",
+      1,
+      DAILY_CAPS.lessonGenerations
+    );
+    chargedGeneration = true;
 
     const validSet = new Set(validTopics.map((t) => t.id));
     const normalizedQuestions = generated.questions.map((q) => ({
@@ -136,7 +191,19 @@ export async function POST(request: NextRequest) {
         })),
       },
     });
-  } catch {
+  } catch (err) {
+    await Promise.all([
+      chargedEmbedding
+        ? refundDailyQuota(ctx.user.uid, "embeddingCalls", 1)
+        : Promise.resolve(0),
+      chargedGeneration
+        ? refundDailyQuota(ctx.user.uid, "lessonGenerations", 1)
+        : Promise.resolve(0),
+    ]).catch(() => undefined);
+
+    if (err instanceof VectorIndexNotReadyError) {
+      return NextResponse.json({ error: err.publicMessage }, { status: 503 });
+    }
     return NextResponse.json(
       { error: "Could not build a quiz right now. Please try again." },
       { status: 500 }

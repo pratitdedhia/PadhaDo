@@ -1,10 +1,26 @@
 import "server-only";
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { FieldValue, type Firestore, type WriteBatch } from "firebase-admin/firestore";
 import { computeTopicMetrics, type QuestionForScoring } from "@/lib/analytics/importance";
+
+const MAX_BATCH_OPS = 400;
+
+export async function commitChunkedBatch(
+  db: Firestore,
+  ops: Array<(batch: WriteBatch) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
+    const slice = ops.slice(i, i + MAX_BATCH_OPS);
+    const batch = db.batch();
+    for (const op of slice) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
 
 /**
  * Recomputes importance metrics for every topic in a subject from its mapped PYQ questions,
- * and invalidates affected cached lessons and quizzes.
+ * and invalidates affected cached lessons and quizzes in batches of at most 400 operations.
  */
 export async function recomputeSubjectScoresAndInvalidateCaches(params: {
   db: Firestore;
@@ -42,31 +58,31 @@ export async function recomputeSubjectScoresAndInvalidateCaches(params: {
     questionsByTopic.set(topicId, list);
   }
 
-  const batch = db.batch();
+  const ops: Array<(batch: WriteBatch) => void> = [];
   const targetTopicSet = invalidateTopicIds ? new Set(invalidateTopicIds) : null;
 
   for (const tDoc of topicsSnap.docs) {
     const mapped = questionsByTopic.get(tDoc.id) ?? [];
     const metrics = computeTopicMetrics(mapped);
-    batch.update(tDoc.ref, {
-      frequency: metrics.frequency,
-      totalMarks: metrics.totalMarks,
-      yearsAppeared: metrics.yearsAppeared,
-      recencyScore: metrics.recencyScore,
-      importanceScore: metrics.importanceScore,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    ops.push((batch) =>
+      batch.update(tDoc.ref, {
+        frequency: metrics.frequency,
+        totalMarks: metrics.totalMarks,
+        yearsAppeared: metrics.yearsAppeared,
+        recencyScore: metrics.recencyScore,
+        importanceScore: metrics.importanceScore,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    );
   }
 
-  // Invalidate cached lessons
   for (const lDoc of lessonsSnap.docs) {
     const lTopicId = String(lDoc.data().topicId ?? "");
     if (invalidateAllLessons || (targetTopicSet && targetTopicSet.has(lTopicId))) {
-      batch.delete(lDoc.ref);
+      ops.push((batch) => batch.delete(lDoc.ref));
     }
   }
 
-  // Invalidate cached quizzes referencing affected topics (or all on structural edits)
   for (const qzDoc of quizzesSnap.docs) {
     const topicIds: string[] = Array.isArray(qzDoc.data().topicIds)
       ? qzDoc.data().topicIds
@@ -75,9 +91,47 @@ export async function recomputeSubjectScoresAndInvalidateCaches(params: {
       invalidateAllLessons ||
       (targetTopicSet && topicIds.some((id) => targetTopicSet.has(id)))
     ) {
-      batch.delete(qzDoc.ref);
+      ops.push((batch) => batch.delete(qzDoc.ref));
     }
   }
 
-  await batch.commit();
+  await commitChunkedBatch(db, ops);
+}
+
+/**
+ * Deletes cached lessons and quizzes for a subject (for example when new notes finish processing)
+ * in batches of at most 400 operations.
+ */
+export async function invalidateSubjectStudyCaches(params: {
+  db: Firestore;
+  uid: string;
+  subjectId: string;
+  onlyInsufficient?: boolean;
+}): Promise<number> {
+  const { db, uid, subjectId, onlyInsufficient = false } = params;
+  const subjectRef = db
+    .collection("users")
+    .doc(uid)
+    .collection("subjects")
+    .doc(subjectId);
+
+  const [lessonsSnap, quizzesSnap] = await Promise.all([
+    subjectRef.collection("lessons").get(),
+    subjectRef.collection("quizzes").get(),
+  ]);
+
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  for (const lDoc of lessonsSnap.docs) {
+    if (!onlyInsufficient || Boolean(lDoc.data()?.insufficientMaterial)) {
+      ops.push((batch) => batch.delete(lDoc.ref));
+    }
+  }
+  for (const qzDoc of quizzesSnap.docs) {
+    if (!onlyInsufficient) {
+      ops.push((batch) => batch.delete(qzDoc.ref));
+    }
+  }
+
+  await commitChunkedBatch(db, ops);
+  return ops.length;
 }

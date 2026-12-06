@@ -29,13 +29,47 @@ export async function GET(request: NextRequest) {
     .limit(50)
     .get();
 
+  const linkedPackIds = Array.from(
+    new Set(
+      snap.docs
+        .map((doc) => doc.data())
+        .filter((d) => d.sourceType === "linked" && typeof d.packId === "string" && d.packId)
+        .map((d) => String(d.packId))
+    )
+  );
+
+  const packMap = new Map<string, Record<string, unknown>>();
+  if (linkedPackIds.length > 0) {
+    const packSnaps = await Promise.all(
+      linkedPackIds.map((id) => ctx.db.collection("publicPacks").doc(id).get())
+    );
+    packSnaps.forEach((pSnap) => {
+      if (pSnap.exists) {
+        packMap.set(pSnap.id, pSnap.data() || {});
+      }
+    });
+  }
+
   const subjects = snap.docs.map((doc) => {
     const d = doc.data();
+    const isLinked = d.sourceType === "linked" && Boolean(d.packId);
+    const packId = isLinked ? String(d.packId) : null;
+    const packData = packId ? packMap.get(packId) : undefined;
+    const packStatus = isLinked
+      ? packData?.visibilityStatus === "active"
+        ? "active"
+        : "removed"
+      : null;
+
     return {
       id: doc.id,
       name: String(d.name ?? "Untitled"),
       examDate: d.examDate ? String(d.examDate) : null,
       documentCount: Number(d.documentCount ?? 0),
+      sourceType: isLinked ? ("linked" as const) : ("owned" as const),
+      packId,
+      packLicense: d.packLicense ? String(d.packLicense) : null,
+      packStatus,
       createdAt: serializeTimestamp(d.createdAt),
     };
   });
@@ -75,7 +109,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const ref = ctx.db
+    const ref = ctx.db
     .collection("users")
     .doc(ctx.user.uid)
     .collection("subjects")
@@ -85,6 +119,7 @@ export async function POST(request: NextRequest) {
     name: cleanName,
     examDate: parsed.data.examDate ?? null,
     documentCount: 0,
+    sourceType: "owned",
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
@@ -96,6 +131,10 @@ export async function POST(request: NextRequest) {
         name: cleanName,
         examDate: parsed.data.examDate ?? null,
         documentCount: 0,
+        sourceType: "owned",
+        packId: null,
+        packLicense: null,
+        packStatus: null,
         createdAt: new Date().toISOString(),
       },
     },

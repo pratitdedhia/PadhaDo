@@ -7,6 +7,7 @@ import {
 import { topicMutationSchema } from "@/lib/validation/phase2-3";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
+import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
 export async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -22,15 +23,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid subject." }, { status: 400 });
   }
 
-  const subjectRef = ctx.db
-    .collection("users")
-    .doc(ctx.user.uid)
-    .collection("subjects")
-    .doc(subjectId);
+  const resolved = await resolveAccessibleSubject(ctx.db, ctx.user.uid, subjectId);
+  if (resolved.status === "not_found") {
+    return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+  if (resolved.status === "pack_removed") {
+    return NextResponse.json({
+      topics: [],
+      isLinked: true,
+      packRemoved: true,
+      visibilityStatus: resolved.visibilityStatus,
+    });
+  }
 
   const [topicsSnap, progressSnap] = await Promise.all([
-    subjectRef.collection("topics").orderBy("sortOrder", "asc").get(),
-    subjectRef.collection("progress").get(),
+    resolved.contentRef.collection("topics").orderBy("sortOrder", "asc").get(),
+    resolved.subjectRef.collection("progress").get(),
   ]);
 
   const progressByTopic = new Map<
@@ -123,6 +131,12 @@ export async function PATCH(request: NextRequest) {
   const subjSnap = await subjectRef.get();
   if (!subjSnap.exists) {
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+  if (subjSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library topics are read-only." },
+      { status: 403 }
+    );
   }
 
   const topicsCol = subjectRef.collection("topics");

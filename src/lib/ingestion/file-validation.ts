@@ -1,7 +1,6 @@
-import crypto from "node:crypto";
-
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const MAX_FILES_PER_SUBJECT = 20;
+export const UPLOAD_HEADER_MAX_BYTES = 16 * 1024; // 16 KB
 
 export type AllowedFileKind = "pdf" | "docx" | "pptx" | "png" | "jpeg" | "webp";
 
@@ -36,9 +35,19 @@ function startsWithBytes(buf: Uint8Array, signature: number[]): boolean {
   return true;
 }
 
+const asciiEncoder = new TextEncoder();
+
 function bufferContainsAscii(buf: Uint8Array, needle: string): boolean {
-  const bytes = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  return bytes.includes(Buffer.from(needle, "ascii"));
+  const target = asciiEncoder.encode(needle);
+  if (target.length === 0) return true;
+  if (buf.length < target.length) return false;
+  outer: for (let i = 0; i <= buf.length - target.length; i++) {
+    for (let j = 0; j < target.length; j++) {
+      if (buf[i + j] !== target[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -111,6 +120,32 @@ export function isDocumentKindAllowedForPaper(
 }
 
 /**
+ * Verifies a 16 KB uploaded header slice on the server without transferring the entire file.
+ * Supports OOXML containers whose `[Content_Types].xml` sits later in a large archive when
+ * the browser already verified it and the 16 KB ZIP header contains OOXML structural entries.
+ */
+export function verifyUploadedFileHeader(
+  headerBytes: Uint8Array,
+  declaredKind?: AllowedFileKind
+): DetectedFileType | null {
+  const direct = detectFileTypeByContent(headerBytes);
+  if (direct) return direct;
+
+  if (
+    (declaredKind === "docx" || declaredKind === "pptx") &&
+    startsWithBytes(headerBytes, [0x50, 0x4b, 0x03, 0x04]) &&
+    (bufferContainsAscii(headerBytes, "word/") ||
+      bufferContainsAscii(headerBytes, "ppt/") ||
+      bufferContainsAscii(headerBytes, "_rels/") ||
+      bufferContainsAscii(headerBytes, "docProps/"))
+  ) {
+    return { kind: declaredKind, ...MIME_BY_KIND[declaredKind] };
+  }
+
+  return null;
+}
+
+/**
  * Generates an unpredictable storage key scoped by userId and subjectId.
  */
 export function buildRandomizedStoragePath(
@@ -119,5 +154,5 @@ export function buildRandomizedStoragePath(
   canonicalExtension: string
 ): string {
   const safeExt = canonicalExtension.replace(/[^a-z0-9]/gi, "").toLowerCase();
-  return `${userId}/${subjectId}/${crypto.randomUUID()}.${safeExt}`;
+  return `${userId}/${subjectId}/${globalThis.crypto.randomUUID()}.${safeExt}`;
 }

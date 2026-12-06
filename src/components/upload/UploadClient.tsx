@@ -18,7 +18,26 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
+import { UsageMeter } from "@/components/ui/UsageMeter";
+import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { extractFileInBrowser } from "@/lib/ingestion/client-extract";
+import {
+  detectFileTypeByContent,
+  isDocumentKindAllowedForPaper,
+  MAX_FILES_PER_SUBJECT,
+  MAX_FILE_SIZE_BYTES,
+  UPLOAD_HEADER_MAX_BYTES,
+  verifyUploadedFileHeader,
+} from "@/lib/ingestion/file-validation";
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
 
 export interface DocumentItem {
   id: string;
@@ -34,8 +53,8 @@ export interface DocumentItem {
   createdAt: string;
 }
 
-const MAX_MB = 25;
-const MAX_FILES = 20;
+const MAX_MB = Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024));
+const MAX_FILES = MAX_FILES_PER_SUBJECT;
 const PAGES_PER_BATCH = 4;
 
 function formatBytes(bytes: number): string {
@@ -217,6 +236,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         )
       );
       setSuccessMsg(`"${doc.originalName}" is ready for topic mapping.`);
+      window.dispatchEvent(new Event("padhado-usage-updated"));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Could not read this file. Tap Retry.";
@@ -251,38 +271,89 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
       return;
     }
 
+    const validatedUploads: Array<{
+      file: File;
+      detectedKind: ReturnType<typeof detectFileTypeByContent>;
+      headerBase64: string;
+    }> = [];
+
     for (const file of selectedFiles) {
-      if (file.size > MAX_MB * 1024 * 1024) {
+      if (file.size <= 0) {
+        setError(`"${file.name}" appears to be empty.`);
+        return;
+      }
+      if (file.size > MAX_FILE_SIZE_BYTES) {
         setError(`"${file.name}" is larger than ${MAX_MB} MB.`);
         return;
       }
+
+      const headerSlice = file.slice(0, UPLOAD_HEADER_MAX_BYTES);
+      const headerBytes = new Uint8Array(await headerSlice.arrayBuffer());
+      let detected = detectFileTypeByContent(headerBytes);
+
+      // For large OOXML files where ZIP central entries sit past 16 KB, inspect tail locally
+      if (!detected && (file.name.toLowerCase().endsWith(".docx") || file.name.toLowerCase().endsWith(".pptx"))) {
+        const tailStart = Math.max(0, file.size - 65536);
+        const tailBytes = new Uint8Array(await file.slice(tailStart).arrayBuffer());
+        const combined = new Uint8Array(headerBytes.length + tailBytes.length);
+        combined.set(headerBytes, 0);
+        combined.set(tailBytes, headerBytes.length);
+        const tailDetected = detectFileTypeByContent(combined);
+        if (tailDetected) {
+          detected = verifyUploadedFileHeader(headerBytes, tailDetected.kind);
+        }
+      }
+
+      if (!detected) {
+        setError(
+          `"${file.name}" is not a supported PDF, DOCX, PPTX, PNG, JPG, or WEBP file.`
+        );
+        return;
+      }
+
+      if (!isDocumentKindAllowedForPaper(kind, detected.kind)) {
+        setError(
+          `"${file.name}" cannot be uploaded as a PYQ. PYQs must be PDF, PNG, JPG, or WEBP.`
+        );
+        return;
+      }
+
+      validatedUploads.push({
+        file,
+        detectedKind: detected,
+        headerBase64: uint8ToBase64(headerBytes),
+      });
     }
 
     setUploading(true);
     try {
-      for (const file of selectedFiles) {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("subjectId", subjectId);
-        formData.append("kind", kind);
-        formData.append("rightsConfirmed", "true");
-
+      for (const item of validatedUploads) {
         const res = await authedFetch("/api/documents", {
           method: "POST",
-          body: formData,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subjectId,
+            kind,
+            originalName: item.file.name,
+            sizeBytes: item.file.size,
+            declaredKind: item.detectedKind?.kind,
+            rightsConfirmed: true,
+            headerBase64: item.headerBase64,
+          }),
         });
 
         const json = await res.json();
         if (!res.ok) {
-          setError(json.error || `Upload failed for "${file.name}".`);
+          setError(json.error || `Upload failed for "${item.file.name}".`);
           break;
         }
 
         const doc: DocumentItem = json.document;
         setRightsAcceptedOnAccount(true);
-        fileCacheRef.current.set(doc.id, file);
+        fileCacheRef.current.set(doc.id, item.file);
         setDocuments((prev) => [doc, ...prev]);
-        await runExtractionBatches(doc, file);
+        window.dispatchEvent(new Event("padhado-usage-updated"));
+        await runExtractionBatches(doc, item.file);
       }
     } catch {
       setError("Network error while uploading. Please try again.");
@@ -348,6 +419,8 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
       backLabel={`Back to ${subjectName}`}
     >
       <div className="space-y-4">
+        <VerifiedEmailBanner actionLabel="upload study material" />
+        <UsageMeter compact />
         <div
           role="tablist"
           aria-label="Document type"
@@ -408,9 +481,9 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
               <div className="text-xs leading-relaxed text-text-muted">
                 <p className="font-semibold text-text">One-time upload confirmation</p>
                 <p className="mt-1">
-                  Your files stay private to your account and are never shared or used to
-                  train AI models. Uploaded files are processed by an external AI provider
-                  to build your lessons.
+                  Your files stay private to your account unless you choose to publish a
+                  pack, and are never used to train AI models. Uploaded files are processed
+                  by an external AI provider to build your lessons.
                 </p>
               </div>
             </div>
@@ -433,7 +506,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -442,7 +515,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         {successMsg && (
           <div
             role="status"
-            className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300"
+            className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300"
           >
             {successMsg}
           </div>
@@ -499,7 +572,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         </button>
 
         {pendingCount > 0 && !uploading && (
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-200">
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
             {pendingCount} file{pendingCount === 1 ? " is" : "s are"} still waiting to be
             read. Tap <strong>Retry</strong> beside a file to re-select and process it, or
             upload fresh files above.

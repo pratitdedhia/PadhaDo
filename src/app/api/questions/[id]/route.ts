@@ -45,6 +45,14 @@ export async function PATCH(
     .collection("subjects")
     .doc(subjectId);
 
+  const subjSnap = await subjectRef.get();
+  if (subjSnap.exists && subjSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library subjects are read-only." },
+      { status: 403 }
+    );
+  }
+
   const qRef = subjectRef.collection("questions").doc(questionId);
   const qSnap = await qRef.get();
   if (!qSnap.exists) {

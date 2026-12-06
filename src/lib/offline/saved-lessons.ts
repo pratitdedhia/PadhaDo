@@ -95,3 +95,34 @@ export async function listSavedLessonsOffline(
     return [];
   }
 }
+
+/**
+ * Clears all offline saved lessons in IndexedDB as well as any browser Cache Storage
+ * entries that may hold user-specific pages or cached responses. Safe to call on
+ * sign-out or permanent account deletion.
+ */
+export async function clearAllSavedLessonsOffline(): Promise<void> {
+  if (typeof indexedDB !== "undefined") {
+    try {
+      const db = await openOfflineDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch {
+      // Fallback gracefully if IndexedDB is blocked in private mode
+    }
+  }
+
+  if (typeof caches !== "undefined") {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    } catch {
+      // Fallback gracefully if Cache Storage is unavailable
+    }
+  }
+}

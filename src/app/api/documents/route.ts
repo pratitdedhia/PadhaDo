@@ -4,14 +4,19 @@ import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
-import { consumeDailyQuota, DAILY_CAPS } from "@/lib/security/rate-limit";
-import { sanitizeDisplayFilename } from "@/lib/security/sanitize";
-import { uploadDocumentMetadataSchema } from "@/lib/validation/schemas";
 import {
-  detectFileTypeByContent,
+  checkDailyQuota,
+  consumeDailyQuota,
+  DAILY_CAPS,
+} from "@/lib/security/rate-limit";
+import { sanitizeDisplayFilename } from "@/lib/security/sanitize";
+import { uploadDocumentHeaderSchema } from "@/lib/validation/schemas";
+import {
   isDocumentKindAllowedForPaper,
   MAX_FILE_SIZE_BYTES,
   MAX_FILES_PER_SUBJECT,
+  UPLOAD_HEADER_MAX_BYTES,
+  verifyUploadedFileHeader,
 } from "@/lib/ingestion/file-validation";
 
 function serializeTimestamp(val: unknown): string {
@@ -71,23 +76,27 @@ export async function GET(request: NextRequest) {
 }
 
 /**
- * Spark-free upload registration & content validation:
- * Inspects actual magic bytes on the server, enforces 25 MB / 20 files / daily caps,
- * and creates Firestore document + idempotent job records under users/{uid}/subjects/{subjectId}.
- * No Cloud Storage or Cloud Functions required.
+ * Header-only upload registration & content validation:
+ * Browser validates size, type, and magic bytes first, then sends only metadata plus
+ * the first 16 KB header slice for server verification — allowing files up to 25 MB
+ * to register safely within tight serverless body limits.
  */
 export async function POST(request: NextRequest) {
-  const ctx = await requireAuthenticatedContext(request, {
-    scope: "documents_upload",
-    maxPerIp: 30,
-    maxPerUser: 20,
-    windowSeconds: 60,
-  });
+  const ctx = await requireAuthenticatedContext(
+    request,
+    {
+      scope: "documents_upload",
+      maxPerIp: 30,
+      maxPerUser: 20,
+      windowSeconds: 60,
+    },
+    { requireVerifiedEmail: true }
+  );
   if ("errorResponse" in ctx) return ctx.errorResponse;
 
-  let formData: FormData;
+  let body: unknown;
   try {
-    formData = await request.formData();
+    body = await request.json();
   } catch {
     return NextResponse.json(
       { error: "Invalid upload payload. Please select a file and try again." },
@@ -95,24 +104,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const file = formData.get("file");
-  const rawSubjectId = String(formData.get("subjectId") ?? "");
-  const rawKind = String(formData.get("kind") ?? "");
-  const rawPaperYear = formData.get("paperYear");
-  const rightsConfirmed = formData.get("rightsConfirmed") === "true";
-
-  const parsedYear =
-    rawPaperYear !== null && String(rawPaperYear).trim() !== ""
-      ? Number(rawPaperYear)
-      : null;
-
-  const metaValidation = uploadDocumentMetadataSchema.safeParse({
-    subjectId: rawSubjectId,
-    kind: rawKind,
-    paperYear: Number.isNaN(parsedYear) ? -1 : parsedYear,
-    rightsConfirmed,
-  });
-
+  const metaValidation = uploadDocumentHeaderSchema.safeParse(body);
   if (!metaValidation.success) {
     return NextResponse.json(
       {
@@ -124,29 +116,32 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (!(file instanceof File)) {
-    return NextResponse.json(
-      { error: "Please choose a file to upload." },
-      { status: 400 }
-    );
-  }
+  const {
+    subjectId,
+    kind,
+    originalName,
+    sizeBytes,
+    declaredKind,
+    paperYear,
+    rightsConfirmed: bodyConfirmed,
+    headerBase64,
+  } = metaValidation.data;
 
-  if (file.size <= 0) {
-    return NextResponse.json(
-      { error: "The selected file appears to be empty." },
-      { status: 400 }
-    );
-  }
-
-  if (file.size > MAX_FILE_SIZE_BYTES) {
+  if (sizeBytes > MAX_FILE_SIZE_BYTES) {
     return NextResponse.json(
       { error: "File is too large. Maximum allowed size is 25 MB per file." },
       { status: 413 }
     );
   }
 
-  const { subjectId, kind, paperYear, rightsConfirmed: bodyConfirmed } =
-    metaValidation.data;
+  const headerBytes = new Uint8Array(Buffer.from(headerBase64, "base64"));
+  if (headerBytes.byteLength < 12 || headerBytes.byteLength > UPLOAD_HEADER_MAX_BYTES) {
+    return NextResponse.json(
+      { error: "Invalid file header length. Header must be between 12 bytes and 16 KB." },
+      { status: 400 }
+    );
+  }
+
   const userRef = ctx.db.collection("users").doc(ctx.user.uid);
   const subjectRef = userRef.collection("subjects").doc(subjectId);
 
@@ -158,6 +153,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Subject not found or inaccessible." },
       { status: 404 }
+    );
+  }
+  if (subjectSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library subjects are read-only." },
+      { status: 403 }
     );
   }
 
@@ -178,18 +179,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Inspect actual file bytes (magic bytes + OOXML container check)
-  const arrayBuffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(arrayBuffer);
-
-  if (bytes.byteLength > MAX_FILE_SIZE_BYTES) {
-    return NextResponse.json(
-      { error: "File is too large. Maximum allowed size is 25 MB per file." },
-      { status: 413 }
-    );
-  }
-
-  const detected = detectFileTypeByContent(bytes);
+  const detected = verifyUploadedFileHeader(headerBytes, declaredKind);
   if (!detected) {
     return NextResponse.json(
       {
@@ -210,8 +200,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Enforce per-user daily upload quota
-  const quota = await consumeDailyQuota(
+  // Check per-user daily upload quota before saving (charge only after success)
+  const quota = await checkDailyQuota(
     ctx.user.uid,
     "uploadsCount",
     1,
@@ -227,7 +217,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const displayName = sanitizeDisplayFilename(file.name);
+  const displayName = sanitizeDisplayFilename(originalName);
   const docRef = subjectRef.collection("documents").doc();
   const jobRef = subjectRef.collection("jobs").doc(`doc_${docRef.id}_init`);
 
@@ -243,7 +233,7 @@ export async function POST(request: NextRequest) {
         originalName: displayName,
         mimeType: detected.mimeType,
         detectedKind: detected.kind,
-        sizeBytes: bytes.byteLength,
+        sizeBytes,
         paperYear: kind === "pyq" ? (paperYear ?? null) : null,
         status: "uploaded",
         errorMessage: null,
@@ -272,6 +262,13 @@ export async function POST(request: NextRequest) {
         updatedAt: FieldValue.serverTimestamp(),
       });
     });
+
+    await consumeDailyQuota(
+      ctx.user.uid,
+      "uploadsCount",
+      1,
+      DAILY_CAPS.uploadsCount
+    );
   } catch (err) {
     if (err instanceof Error && err.message === "FILE_LIMIT_EXCEEDED") {
       return NextResponse.json(
@@ -296,7 +293,7 @@ export async function POST(request: NextRequest) {
         kind,
         originalName: displayName,
         mimeType: detected.mimeType,
-        sizeBytes: bytes.byteLength,
+        sizeBytes,
         paperYear: kind === "pyq" ? (paperYear ?? null) : null,
         status: "uploaded",
         errorMessage: null,

@@ -36,6 +36,11 @@ export async function PATCH(request: NextRequest) {
     .collection("subjects")
     .doc(subjectId);
 
+  const subjSnap = await subjectRef.get();
+  if (!subjSnap.exists) {
+    return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+
   const progRef = subjectRef.collection("progress").doc(topicId);
 
   const updated = await ctx.db.runTransaction(async (tx) => {

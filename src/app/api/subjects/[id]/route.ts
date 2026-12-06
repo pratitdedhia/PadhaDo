@@ -36,12 +36,32 @@ export async function GET(
   }
 
   const d = snap.data() || {};
+  const isLinked = d.sourceType === "linked" && Boolean(d.packId);
+  const packId = isLinked ? String(d.packId) : null;
+  let packStatus: "active" | "removed" | null = null;
+  let packIncludeNoteText = true;
+  let packTitle: string | null = null;
+
+  if (packId) {
+    const packSnap = await ctx.db.collection("publicPacks").doc(packId).get();
+    const packData = packSnap.exists ? packSnap.data() || {} : null;
+    packStatus = packSnap.exists && packData?.visibilityStatus === "active" ? "active" : "removed";
+    packIncludeNoteText = Boolean(packData?.includeNoteText ?? true);
+    packTitle = packData?.title ? String(packData.title) : null;
+  }
+
   return NextResponse.json({
     subject: {
       id: snap.id,
       name: String(d.name ?? "Untitled"),
       examDate: d.examDate ? String(d.examDate) : null,
       documentCount: Number(d.documentCount ?? 0),
+      sourceType: isLinked ? ("linked" as const) : ("owned" as const),
+      packId,
+      packLicense: d.packLicense ? String(d.packLicense) : null,
+      packTitle: packTitle ?? (d.packTitle ? String(d.packTitle) : null),
+      packStatus,
+      packIncludeNoteText,
     },
   });
 }
@@ -141,7 +161,23 @@ export async function DELETE(
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
   }
 
-  // Recursively deletes subject and all nested subcollections (documents, chunks, topics, etc.)
+  const d = snap.data() || {};
+  if (d.sourceType === "linked" && typeof d.packId === "string" && d.packId) {
+    const packRef = ctx.db.collection("publicPacks").doc(d.packId);
+    await ctx.db
+      .runTransaction(async (tx) => {
+        const pSnap = await tx.get(packRef);
+        if (!pSnap.exists) return;
+        const curUsers = Math.max(0, Number(pSnap.data()?.usersCount ?? 0));
+        tx.update(packRef, {
+          usersCount: Math.max(0, curUsers - 1),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      })
+      .catch(() => undefined);
+  }
+
+  // Recursively deletes subject and all nested private subcollections (never touches publicPacks content)
   await ctx.db.recursiveDelete(subjectRef);
 
   return NextResponse.json({ ok: true });

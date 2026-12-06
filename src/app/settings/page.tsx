@@ -14,6 +14,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
+import { clearAllSavedLessonsOffline } from "@/lib/offline/saved-lessons";
 
 interface SubjectEntry {
   id: string;
@@ -115,6 +116,7 @@ export default function SettingsPage() {
         setDeletingAccount(false);
         return;
       }
+      await clearAllSavedLessonsOffline();
       await signOut();
       router.replace("/");
     } catch {
@@ -134,7 +136,7 @@ export default function SettingsPage() {
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -213,15 +215,16 @@ export default function SettingsPage() {
             <div>
               <h2 className="text-base font-semibold">Privacy &amp; ownership</h2>
               <p className="mt-1 text-sm text-text-muted">
-                All subjects, uploaded notes, and study progress belong only to your
-                account and are never shared.
+                All subjects, uploaded notes, and study progress belong to your account and
+                stay private unless you choose to publish a study pack to the Public
+                Library.
               </p>
             </div>
           </div>
         </section>
 
         <section className="rounded-2xl border border-rose-500/40 bg-rose-500/5 p-5 space-y-3">
-          <h2 className="text-base font-semibold text-rose-300">
+          <h2 className="text-base font-semibold text-rose-700 dark:text-rose-300">
             Delete account permanently
           </h2>
           <p className="text-xs leading-relaxed text-text-muted">

@@ -1,9 +1,8 @@
 /**
  * Single source of truth for embedding vector dimensionality.
  * Must stay synchronized with:
- * - `vector(768)` columns in `supabase/migrations/001_initial_schema.sql`
- * - `vector(768)` parameter in `supabase/migrations/003_vector_search_rpc.sql`
- * - Gemini `outputDimensionality` parameter in the AI provider adapter
+ * - `vectorConfig.dimension` in `firestore.indexes.json`
+ * - `outputDimensionality` passed to the Gemini embedding model
  */
 export const EMBEDDING_DIMENSION = 768 as const;
 

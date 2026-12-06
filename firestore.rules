@@ -34,15 +34,34 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Server-tracked index of user-published library packs
+      match /publishedPacks/{packId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
       match /subjects/{subjectId} {
         allow read: if isOwner(userId);
         allow create: if isOwner(userId)
           && isNonEmptyString(request.resource.data.name, 80)
-          && (!('documentCount' in request.resource.data) || request.resource.data.documentCount == 0);
+          && (!('documentCount' in request.resource.data) || request.resource.data.documentCount == 0)
+          && (!('sourceType' in request.resource.data) || request.resource.data.sourceType == 'owned')
+          && !('packId' in request.resource.data)
+          && !('packLicense' in request.resource.data)
+          && !('packVersion' in request.resource.data)
+          && !('linkedAt' in request.resource.data);
         allow update: if isOwner(userId)
           && isNonEmptyString(request.resource.data.name, 80)
           && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['documentCount', 'createdAt']);
+            .hasAny([
+              'documentCount',
+              'createdAt',
+              'sourceType',
+              'packId',
+              'packLicense',
+              'packVersion',
+              'linkedAt'
+            ]);
         allow delete: if isOwner(userId);
 
         // Server-controlled collections (ingestion, embeddings, topics, PYQs, lessons, quizzes)
@@ -109,6 +128,23 @@ service cloud.firestore {
           allow update, delete: if false;
         }
       }
+    }
+
+    // Public Library packs, snapshots, moderation reports, copyright claims, and publisher blocks
+    // are strictly Admin SDK only (deny-all for client SDKs).
+    match /publicPacks/{packId} {
+      allow read, write: if false;
+      match /{sub=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /blockedPublishers/{publisherId} {
+      allow read, write: if false;
+    }
+
+    match /copyrightReports/{reportId} {
+      allow read, write: if false;
     }
   }
 }

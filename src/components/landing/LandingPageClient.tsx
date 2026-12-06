@@ -76,7 +76,7 @@ const FEATURES = [
   {
     icon: Lock,
     title: "Private by default",
-    desc: "Your notes and papers stay in your own account and are never shared with anyone.",
+    desc: "Your notes and papers stay private in your account unless you choose to publish a pack to the Public Library.",
   },
 ];
 
@@ -91,7 +91,7 @@ const FAQS = [
   },
   {
     q: "Is my material private?",
-    a: "Yes. Everything you upload is visible only to you. We never share your notes with other students or use them to train AI models.",
+    a: "Yes. Everything you upload stays private unless you explicitly choose to publish a study pack to the Public Library. Nothing is ever used to train AI models.",
   },
   {
     q: "Is it accurate?",
@@ -474,8 +474,10 @@ export function LandingPageClient() {
                   Your notes stay yours
                 </h2>
                 <p className="text-sm leading-relaxed text-text-muted">
-                  Everything you upload is private to your account and is never shared
-                  with other students or used to train AI models.
+                  Everything you upload is private to your account unless you choose to
+                  publish a study pack to the Public Library, and is never used to train
+                  AI models. Publishing shares only a curated snapshot of your topics,
+                  questions, and optional note text—never your filenames, email, or scores.
                 </p>
                 <p className="text-sm leading-relaxed text-text-muted">
                   To turn your files into topic maps, lessons, and quizzes, your uploaded

@@ -29,6 +29,16 @@ export const uploadDocumentMetadataSchema = z.object({
   rightsConfirmed: z.boolean().optional(),
 });
 
+export const uploadDocumentHeaderSchema = uploadDocumentMetadataSchema.extend({
+  originalName: z.string().trim().min(1, "Missing filename").max(180),
+  sizeBytes: z.number().int().positive("The selected file appears to be empty."),
+  declaredKind: z.enum(["pdf", "docx", "pptx", "png", "jpeg", "webp"]).optional(),
+  headerBase64: z
+    .string()
+    .min(16, "Missing file header for verification.")
+    .max(24576, "Header verification payload must be at most 16 KB."),
+});
+
 export const onboardingSchema = z.object({
   displayName: z.string().trim().min(1).max(60).optional(),
   onboardingCompleted: z.boolean().optional(),

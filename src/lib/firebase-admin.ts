@@ -1,5 +1,6 @@
 import "server-only";
 import { cert, getApp, getApps, initializeApp, type App } from "firebase-admin/app";
+import { getAppCheck, type AppCheck } from "firebase-admin/app-check";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import type { NextRequest } from "next/server";
@@ -49,10 +50,16 @@ export function getAdminDb(): Firestore {
   return getFirestore(getAdminApp());
 }
 
+export function getAdminAppCheck(): AppCheck {
+  return getAppCheck(getAdminApp());
+}
+
 export interface VerifiedUser {
   uid: string;
   email: string | null;
   name: string | null;
+  emailVerified: boolean;
+  isAdmin: boolean;
 }
 
 /**
@@ -78,8 +85,36 @@ export async function verifyFirebaseRequest(
       uid: decoded.uid,
       email: decoded.email ?? null,
       name: typeof decoded.name === "string" ? decoded.name : null,
+      emailVerified: Boolean(decoded.email_verified),
+      isAdmin: decoded.admin === true,
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Verifies Firebase App Check token when `APP_CHECK_ENFORCED === "true"`.
+ * Returns true if valid or if enforcement is disabled (e.g. unconfigured dev/unit tests).
+ */
+export async function verifyAppCheckRequest(
+  request: Pick<NextRequest, "headers">
+): Promise<{ valid: boolean; reason?: string }> {
+  const enforced = process.env.APP_CHECK_ENFORCED === "true";
+  const token = request.headers.get("x-firebase-appcheck")?.trim() || "";
+
+  if (!token) {
+    return enforced
+      ? { valid: false, reason: "missing_app_check_token" }
+      : { valid: true };
+  }
+
+  try {
+    await getAdminAppCheck().verifyToken(token);
+    return { valid: true };
+  } catch {
+    return enforced
+      ? { valid: false, reason: "invalid_app_check_token" }
+      : { valid: true };
   }
 }

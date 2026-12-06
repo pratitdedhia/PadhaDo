@@ -1,15 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
-import { consumeDailyQuota, DAILY_CAPS } from "@/lib/security/rate-limit";
+import {
+  checkDailyQuota,
+  consumeDailyQuota,
+  DAILY_CAPS,
+  refundDailyQuota,
+} from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { chunkExtractedPages, type ExtractedPageInput } from "@/lib/ingestion/chunker";
 import { detectPaperYearFromText } from "@/lib/ingestion/year-detector";
 import { processBatchSchema } from "@/lib/validation/phase2-3";
 import { sanitizePlainText } from "@/lib/security/sanitize";
+import {
+  commitChunkedBatch,
+  invalidateSubjectStudyCaches,
+} from "@/lib/analytics/recompute-server";
 
 export async function POST(
   request: NextRequest,
@@ -20,12 +29,16 @@ export async function POST(
     return NextResponse.json({ error: "Document not found." }, { status: 404 });
   }
 
-  const ctx = await requireAuthenticatedContext(request, {
-    scope: "doc_process_batch",
-    maxPerIp: 60,
-    maxPerUser: 45,
-    windowSeconds: 60,
-  });
+  const ctx = await requireAuthenticatedContext(
+    request,
+    {
+      scope: "doc_process_batch",
+      maxPerIp: 60,
+      maxPerUser: 45,
+      windowSeconds: 60,
+    },
+    { requireVerifiedEmail: true }
+  );
   if ("errorResponse" in ctx) return ctx.errorResponse;
 
   if (!isGeminiConfigured()) {
@@ -36,6 +49,7 @@ export async function POST(
   }
 
   let body: unknown;
+
   try {
     body = await request.json();
   } catch {
@@ -72,9 +86,21 @@ export async function POST(
   if (!docSnap.exists) {
     return NextResponse.json({ error: "Document not found." }, { status: 404 });
   }
+  if (typeof subjectRef.get === "function") {
+    const subjSnap = await subjectRef.get();
+    if (subjSnap.exists && subjSnap.data()?.sourceType === "linked") {
+      return NextResponse.json(
+        { error: "Linked library subjects are read-only." },
+        { status: 403 }
+      );
+    }
+  }
   const docData = docSnap.data() || {};
   const documentName = String(docData.originalName ?? "document");
   const documentKind = (docData.kind === "pyq" ? "pyq" : "notes") as "notes" | "pyq";
+
+  let chargedOcrPages = 0;
+  let chargedEmbeddingCalls = 0;
 
   try {
     // On first batch, clear any prior chunks from an earlier interrupted run
@@ -84,9 +110,10 @@ export async function POST(
         .where("documentId", "==", documentId)
         .get();
       if (!staleSnap.empty) {
-        const delBatch = ctx.db.batch();
-        staleSnap.docs.forEach((d) => delBatch.delete(d.ref));
-        await delBatch.commit();
+        await commitChunkedBatch(
+          ctx.db,
+          staleSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref))
+        );
       }
       await docRef.update({
         status: "processing",
@@ -101,16 +128,18 @@ export async function POST(
     for (const p of pages) {
       let pageText = sanitizePlainText(p.text, 40000);
       if (pageText.replace(/\s+/g, "").length < 25 && p.ocrImageBase64 && p.ocrMimeType) {
-        const quota = await consumeDailyQuota(
+        const quota = await checkDailyQuota(
           ctx.user.uid,
-          "aiCalls",
+          "ocrPages",
           1,
-          DAILY_CAPS.aiCalls
+          DAILY_CAPS.ocrPages
         );
         if (!quota.allowed) {
-          throw new Error("DAILY_AI_LIMIT");
+          throw new Error("DAILY_OCR_LIMIT");
         }
         const ocrText = await ai.ocrImage(p.ocrImageBase64, p.ocrMimeType);
+        await consumeDailyQuota(ctx.user.uid, "ocrPages", 1, DAILY_CAPS.ocrPages);
+        chargedOcrPages += 1;
         pageText = sanitizePlainText(ocrText, 40000);
       }
       if (pageText.length > 0) {
@@ -126,16 +155,23 @@ export async function POST(
     let vectors: number[][] = [];
 
     if (chunks.length > 0) {
-      const quota = await consumeDailyQuota(
+      const quota = await checkDailyQuota(
         ctx.user.uid,
-        "aiCalls",
+        "embeddingCalls",
         1,
-        DAILY_CAPS.aiCalls
+        DAILY_CAPS.embeddingCalls
       );
       if (!quota.allowed) {
-        throw new Error("DAILY_AI_LIMIT");
+        throw new Error("DAILY_EMBEDDING_LIMIT");
       }
       vectors = await ai.embedText(chunks.map((c) => c.text));
+      await consumeDailyQuota(
+        ctx.user.uid,
+        "embeddingCalls",
+        1,
+        DAILY_CAPS.embeddingCalls
+      );
+      chargedEmbeddingCalls += 1;
     }
 
     let detectedPaperYear: number | null =
@@ -205,6 +241,14 @@ export async function POST(
 
     await writeBatch.commit();
 
+    if (isFinalBatch && documentKind === "notes") {
+      await invalidateSubjectStudyCaches({
+        db: ctx.db,
+        uid: ctx.user.uid,
+        subjectId,
+      });
+    }
+
     return NextResponse.json({
       ok: true,
       chunksWritten: chunks.length,
@@ -214,10 +258,17 @@ export async function POST(
       status: isFinalBatch ? "ready" : "processing",
     });
   } catch (err) {
-    const publicError =
-      err instanceof Error && err.message === "DAILY_AI_LIMIT"
-        ? "Daily AI processing limit reached for your account. Please try again tomorrow."
-        : "Could not finish reading this file. Tap Retry to try again.";
+    await Promise.all([
+      refundDailyQuota(ctx.user.uid, "ocrPages", chargedOcrPages),
+      refundDailyQuota(ctx.user.uid, "embeddingCalls", chargedEmbeddingCalls),
+    ]).catch(() => undefined);
+
+    const isQuotaError =
+      err instanceof Error &&
+      (err.message === "DAILY_OCR_LIMIT" || err.message === "DAILY_EMBEDDING_LIMIT");
+    const publicError = isQuotaError
+      ? "Daily processing limit reached for your account. Please try again tomorrow."
+      : "Could not finish reading this file. Tap Retry to try again.";
 
     await Promise.all([
       docRef.update({
@@ -237,7 +288,7 @@ export async function POST(
 
     return NextResponse.json(
       { error: publicError },
-      { status: err instanceof Error && err.message === "DAILY_AI_LIMIT" ? 429 : 500 }
+      { status: isQuotaError ? 429 : 500 }
     );
   }
 }

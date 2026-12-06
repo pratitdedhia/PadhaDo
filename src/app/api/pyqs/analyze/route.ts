@@ -1,19 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
-import { consumeDailyQuota, DAILY_CAPS } from "@/lib/security/rate-limit";
+import {
+  checkDailyQuota,
+  consumeDailyQuota,
+  DAILY_CAPS,
+  refundDailyQuota,
+} from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
-import { searchSubjectChunks } from "@/lib/vector/search";
+import { searchSubjectChunks, VectorIndexNotReadyError } from "@/lib/vector/search";
 import {
   aiBatchTopicMatchSchema,
   aiExtractedPyqSchema,
 } from "@/lib/validation/phase2-3";
 import { sanitizePlainText } from "@/lib/security/sanitize";
-import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
+import {
+  commitChunkedBatch,
+  recomputeSubjectScoresAndInvalidateCaches,
+} from "@/lib/analytics/recompute-server";
 import { detectPaperYearFromText } from "@/lib/ingestion/year-detector";
+import {
+  dedupeExtractedQuestions,
+  segmentPyqText,
+  type ExtractedPyqQuestion,
+} from "@/lib/ingestion/pyq-segments";
 
 export async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -48,6 +61,17 @@ export async function POST(request: NextRequest) {
     .doc(ctx.user.uid)
     .collection("subjects")
     .doc(subjectId);
+
+  const subjSnap = await subjectRef.get();
+  if (!subjSnap.exists) {
+    return NextResponse.json({ error: "Subject not found." }, { status: 404 });
+  }
+  if (subjSnap.data()?.sourceType === "linked") {
+    return NextResponse.json(
+      { error: "Linked library subjects are read-only." },
+      { status: 403 }
+    );
+  }
 
   const [docsSnap, topicsSnap] = await Promise.all([
     subjectRef.collection("documents").where("kind", "==", "pyq").get(),
@@ -85,6 +109,13 @@ export async function POST(request: NextRequest) {
 
   const ai = getAIProvider();
   let totalQuestionsSaved = 0;
+  let totalQuestionsMapped = 0;
+  let totalSegmentsProcessed = 0;
+  let mappingFailed = false;
+  let mappingSkipped = false;
+  const warnings: string[] = [];
+  let chargedGenerations = 0;
+  let chargedEmbeddings = 0;
 
   try {
     for (const pyqDoc of readyPyqDocs) {
@@ -103,77 +134,113 @@ export async function POST(request: NextRequest) {
         .map((c) => c.data())
         .sort((a, b) => Number(a.chunkIndex ?? 0) - Number(b.chunkIndex ?? 0));
 
-      const paperText = sortedChunks
+      const fullPaperText = sortedChunks
         .map((c) => `[Page ${c.pageNumber}]\n${String(c.text)}`)
-        .join("\n\n")
-        .slice(0, 28000);
+        .join("\n\n");
 
-      const qQuota = await consumeDailyQuota(
-        ctx.user.uid,
-        "aiCalls",
-        1,
-        DAILY_CAPS.aiCalls
-      );
-      if (!qQuota.allowed) {
-        return NextResponse.json(
-          { error: "Daily AI limit reached. Please try again tomorrow." },
-          { status: 429 }
+      const segments = segmentPyqText(fullPaperText);
+      const rawQuestions: ExtractedPyqQuestion[] = [];
+      let extractedPaperYear: number | null = null;
+
+      for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+        const segText = segments[segIdx];
+        const qQuota = await checkDailyQuota(
+          ctx.user.uid,
+          "lessonGenerations",
+          1,
+          DAILY_CAPS.lessonGenerations
         );
+        if (!qQuota.allowed) {
+          return NextResponse.json(
+            { error: "Daily AI study limit reached. Please try again tomorrow." },
+            { status: 429 }
+          );
+        }
+
+        const extracted = await ai.generateJSON({
+          systemInstruction:
+            "You extract exam metadata and questions strictly from the uploaded past-year question paper text. NEVER invent questions, years, or marks.",
+          userPrompt: [
+            `Segment ${segIdx + 1} of ${segments.length} from this past-year question paper.`,
+            `Extract the exam year (if printed on the paper header) and each distinct exam question from this segment.`,
+            `Return JSON: { "paperYear": number | null (only if explicitly printed on the paper, otherwise null), "questions": [ { "questionNumber": string, "marks": number (0 if marks are not printed), "year": number | null (only if explicitly printed, otherwise null), "questionText": string } ] }`,
+          ].join("\n"),
+          untrustedContext: segText,
+          schema: aiExtractedPyqSchema,
+        });
+
+        await consumeDailyQuota(
+          ctx.user.uid,
+          "lessonGenerations",
+          1,
+          DAILY_CAPS.lessonGenerations
+        );
+        chargedGenerations += 1;
+        totalSegmentsProcessed += 1;
+
+        if (extractedPaperYear === null && typeof extracted.paperYear === "number") {
+          extractedPaperYear = extracted.paperYear;
+        }
+        rawQuestions.push(...extracted.questions);
       }
 
-      const extracted = await ai.generateJSON({
-        systemInstruction:
-          "You extract exam metadata and questions strictly from the uploaded past-year question paper text. NEVER invent questions, years, or marks.",
-        userPrompt: [
-          `Extract the exam year (if printed on the paper header) and each distinct exam question from this paper.`,
-          `Return JSON: { "paperYear": number | null (only if explicitly printed on the paper, otherwise null), "questions": [ { "questionNumber": string, "marks": number (0 if marks are not printed), "year": number | null (only if explicitly printed, otherwise null), "questionText": string } ] }`,
-        ].join("\n"),
-        untrustedContext: paperText,
-        schema: aiExtractedPyqSchema,
-      });
+      const extractedQuestions = dedupeExtractedQuestions(rawQuestions);
 
       const resolvedPaperYear =
-        extracted.paperYear ??
+        extractedPaperYear ??
         docYear ??
-        detectPaperYearFromText(paperText, paperTitle);
+        detectPaperYearFromText(fullPaperText.slice(0, 12000), paperTitle);
 
       const paperRef = subjectRef.collection("papers").doc(pyqDoc.id);
-      const batch = ctx.db.batch();
-      batch.set(paperRef, {
-        documentId: pyqDoc.id,
-        year: resolvedPaperYear,
-        title: paperTitle,
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      const writeOps: Array<(batch: WriteBatch) => void> = [];
+      writeOps.push((batch) =>
+        batch.set(paperRef, {
+          documentId: pyqDoc.id,
+          year: resolvedPaperYear,
+          title: paperTitle,
+          createdAt: FieldValue.serverTimestamp(),
+        })
+      );
       if (resolvedPaperYear !== null && pyqData.paperYear !== resolvedPaperYear) {
-        batch.update(pyqDoc.ref, {
-          paperYear: resolvedPaperYear,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+        writeOps.push((batch) =>
+          batch.update(pyqDoc.ref, {
+            paperYear: resolvedPaperYear,
+            updatedAt: FieldValue.serverTimestamp(),
+          })
+        );
       }
 
       const oldQuestionsSnap = await subjectRef
         .collection("questions")
         .where("paperId", "==", pyqDoc.id)
         .get();
-      oldQuestionsSnap.docs.forEach((oldQ) => batch.delete(oldQ.ref));
+      oldQuestionsSnap.docs.forEach((oldQ) => {
+        writeOps.push((batch) => batch.delete(oldQ.ref));
+      });
 
-      if (extracted.questions.length > 0) {
-        const embedQuota = await consumeDailyQuota(
+      if (extractedQuestions.length > 0) {
+        const embedQuota = await checkDailyQuota(
           ctx.user.uid,
-          "aiCalls",
+          "embeddingCalls",
           1,
-          DAILY_CAPS.aiCalls
+          DAILY_CAPS.embeddingCalls
         );
         if (!embedQuota.allowed) {
           return NextResponse.json(
-            { error: "Daily AI limit reached. Please try again tomorrow." },
+            { error: "Daily indexing limit reached. Please try again tomorrow." },
             { status: 429 }
           );
         }
 
-        const qTexts = extracted.questions.map((q) => q.questionText);
+        const qTexts = extractedQuestions.map((q) => q.questionText);
         const qVectors = await ai.embedText(qTexts);
+        await consumeDailyQuota(
+          ctx.user.uid,
+          "embeddingCalls",
+          1,
+          DAILY_CAPS.embeddingCalls
+        );
+        chargedEmbeddings += 1;
 
         // Vector search per question in parallel (strictly scoped to this user's subject)
         const hintsPerQuestion = await Promise.all(
@@ -195,75 +262,107 @@ export async function POST(request: NextRequest) {
           })
         );
 
-        // Confirm all question-to-topic matches in one batched LLM call
         const matchByIndex = new Map<
           number,
           { topicId: string | null; confidence: number }
         >();
 
-        const mQuota = await consumeDailyQuota(
-          ctx.user.uid,
-          "aiCalls",
-          1,
-          DAILY_CAPS.aiCalls
-        );
-        if (mQuota.allowed) {
-          try {
-            const questionListPrompt = extracted.questions
-              .map((q, idx) => {
-                const hint = hintsPerQuestion[idx]
-                  ? `\n  Related notes: ${hintsPerQuestion[idx]}`
-                  : "";
-                return `[${idx}] (${q.questionNumber}): ${q.questionText.slice(0, 350)}${hint}`;
-              })
-              .join("\n\n");
+        if (validTopicIds.size === 0) {
+          mappingSkipped = true;
+          warnings.push(
+            `Topic mapping was skipped for "${paperTitle}" because no syllabus topics exist yet.`
+          );
+        } else {
+          const mQuota = await checkDailyQuota(
+            ctx.user.uid,
+            "lessonGenerations",
+            1,
+            DAILY_CAPS.lessonGenerations
+          );
+          if (!mQuota.allowed) {
+            mappingSkipped = true;
+            warnings.push(
+              `Topic mapping was skipped for "${paperTitle}" because your daily AI limit was reached.`
+            );
+          } else {
+            try {
+              const MATCH_SLICE = 25;
+              for (let start = 0; start < extractedQuestions.length; start += MATCH_SLICE) {
+                const slice = extractedQuestions.slice(start, start + MATCH_SLICE);
+                const questionListPrompt = slice
+                  .map((q, localIdx) => {
+                    const globalIdx = start + localIdx;
+                    const hint = hintsPerQuestion[globalIdx]
+                      ? `\n  Related notes: ${hintsPerQuestion[globalIdx]}`
+                      : "";
+                    return `[${globalIdx}] (${q.questionNumber}): ${q.questionText.slice(0, 350)}${hint}`;
+                  })
+                  .join("\n\n");
 
-            const batchMatches = await ai.generateJSON({
-              systemInstruction:
-                "You match each numbered exam question to the closest topic ID from the provided list ONLY. Use null if none fit.",
-              userPrompt: [
-                `Available Topic IDs:\n${topicCatalogText}`,
-                `\nReturn JSON: { "matches": [ { "index": number, "topicId": string | null, "confidence": number (0 to 1) } ] }`,
-              ].join("\n"),
-              untrustedContext: questionListPrompt,
-              schema: aiBatchTopicMatchSchema,
-              maxRetries: 1,
-            });
+                const batchMatches = await ai.generateJSON({
+                  systemInstruction:
+                    "You match each numbered exam question to the closest topic ID from the provided list ONLY. Use null if none fit.",
+                  userPrompt: [
+                    `Available Topic IDs:\n${topicCatalogText}`,
+                    `\nReturn JSON: { "matches": [ { "index": number, "topicId": string | null, "confidence": number (0 to 1) } ] }`,
+                  ].join("\n"),
+                  untrustedContext: questionListPrompt,
+                  schema: aiBatchTopicMatchSchema,
+                  maxRetries: 1,
+                });
 
-            for (const m of batchMatches.matches) {
-              const validId =
-                m.topicId && validTopicIds.has(m.topicId) ? m.topicId : null;
-              matchByIndex.set(m.index, {
-                topicId: validId,
-                confidence: validId ? Number(m.confidence.toFixed(2)) : 0,
-              });
+                await consumeDailyQuota(
+                  ctx.user.uid,
+                  "lessonGenerations",
+                  1,
+                  DAILY_CAPS.lessonGenerations
+                );
+                chargedGenerations += 1;
+
+                for (const m of batchMatches.matches) {
+                  const validId =
+                    m.topicId && validTopicIds.has(m.topicId) ? m.topicId : null;
+                  matchByIndex.set(m.index, {
+                    topicId: validId,
+                    confidence: validId ? Number(m.confidence.toFixed(2)) : 0,
+                  });
+                }
+              }
+            } catch {
+              mappingFailed = true;
+              warnings.push(
+                `Topic mapping could not finish for "${paperTitle}". Unmapped questions were saved so you can assign them manually.`
+              );
             }
-          } catch {
-            // Leave unmapped if batch confirmation fails; user can remap with one tap
           }
         }
 
-        for (let i = 0; i < extracted.questions.length; i++) {
-          const item = extracted.questions[i];
+        for (let i = 0; i < extractedQuestions.length; i++) {
+          const item = extractedQuestions[i];
           const matched = matchByIndex.get(i) ?? { topicId: null, confidence: 0 };
+          if (matched.topicId) {
+            totalQuestionsMapped += 1;
+          }
           const qRef = subjectRef.collection("questions").doc(`${pyqDoc.id}_${i}`);
-          batch.set(qRef, {
-            paperId: pyqDoc.id,
-            year: resolvedPaperYear ?? item.year ?? null,
-            questionNumber: sanitizePlainText(item.questionNumber, 40),
-            marks: Math.max(0, Number(item.marks || 0)),
-            questionText: sanitizePlainText(item.questionText, 2000),
-            topicId: matched.topicId,
-            confidence: matched.confidence,
-            isUserVerified: false,
-            embedding: FieldValue.vector(qVectors[i]),
-            createdAt: FieldValue.serverTimestamp(),
-          });
+          writeOps.push((batch) =>
+            batch.set(qRef, {
+              paperId: pyqDoc.id,
+              year: resolvedPaperYear ?? item.year ?? null,
+              questionNumber: sanitizePlainText(item.questionNumber, 40),
+              marks: Math.max(0, Number(item.marks || 0)),
+              questionText: sanitizePlainText(item.questionText, 2000),
+              topicId: matched.topicId,
+              confidence: matched.confidence,
+              isUserVerified: false,
+              embedding: FieldValue.vector(qVectors[i]),
+              createdAt: FieldValue.serverTimestamp(),
+            })
+          );
           totalQuestionsSaved++;
         }
       }
 
-      await batch.commit();
+      await commitChunkedBatch(ctx.db, writeOps);
     }
 
     await recomputeSubjectScoresAndInvalidateCaches({
@@ -273,11 +372,27 @@ export async function POST(request: NextRequest) {
       invalidateAllLessons: true,
     });
 
+    const mappedLabel = `${totalQuestionsMapped} of ${totalQuestionsSaved} questions mapped`;
+
     return NextResponse.json({
       ok: true,
       questionsAnalyzed: totalQuestionsSaved,
+      questionsMapped: totalQuestionsMapped,
+      mappedLabel,
+      mappingSkipped,
+      mappingFailed,
+      segmentsProcessed: totalSegmentsProcessed,
+      warning: warnings.length > 0 ? warnings.join(" ") : null,
     });
-  } catch {
+  } catch (err) {
+    await Promise.all([
+      refundDailyQuota(ctx.user.uid, "lessonGenerations", chargedGenerations),
+      refundDailyQuota(ctx.user.uid, "embeddingCalls", chargedEmbeddings),
+    ]).catch(() => undefined);
+
+    if (err instanceof VectorIndexNotReadyError) {
+      return NextResponse.json({ error: err.publicMessage }, { status: 503 });
+    }
     return NextResponse.json(
       { error: "Could not finish analysing past-year papers. Please try again." },
       { status: 500 }

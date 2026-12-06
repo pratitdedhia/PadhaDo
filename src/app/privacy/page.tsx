@@ -21,8 +21,15 @@ export default function PrivacyPage() {
         </div>
 
         <p className="text-sm leading-relaxed text-text-muted">
-          Your notes, question papers, and study progress belong strictly to your account.
-          PadhaDo never shares your uploaded files with other students or sells your data.
+          Your notes, question papers, and study progress belong to your account and remain
+          private unless you explicitly choose to publish a study pack to the Public Library.
+          PadhaDo never sells your data or trains AI models on your files.
+        </p>
+        <p className="text-sm leading-relaxed text-text-muted">
+          When you opt in to publish a pack, only the pack title, description, license,
+          topics, past-year questions, lessons, and optional study text are copied to the
+          library snapshot. Your email, account ID, original filenames, quiz scores, and
+          personal streaks are never published.
         </p>
         <p className="text-sm leading-relaxed text-text-muted">
           When you upload material, its extracted text is processed securely by an

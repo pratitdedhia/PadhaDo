@@ -8,6 +8,7 @@ import {
   FileText,
   Filter,
   Flame,
+  Globe,
   Info,
   Layers,
   Loader2,
@@ -21,7 +22,9 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { MasteryRing } from "@/components/ui/MasteryRing";
+import { UsageMeter } from "@/components/ui/UsageMeter";
 import { TopicTreeEditor } from "@/components/topics/TopicTreeEditor";
+import { PublishPackModal } from "@/components/library/PublishPackModal";
 import {
   classifyImportance,
   DEFAULT_TOPIC_FILTERS,
@@ -40,6 +43,10 @@ interface SubjectSummary {
   id: string;
   name: string;
   examDate: string | null;
+  sourceType?: "owned" | "linked";
+  packId?: string | null;
+  packLicense?: string | null;
+  packStatus?: "active" | "removed" | null;
 }
 
 interface DocSummary {
@@ -67,6 +74,10 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
   const [showFilters, setShowFilters] = useState(false);
   const [analyzingPyq, setAnalyzingPyq] = useState(false);
   const [pyqProgressLabel, setPyqProgressLabel] = useState<string | null>(null);
+  const [pyqSummary, setPyqSummary] = useState<string | null>(null);
+  const [pyqWarning, setPyqWarning] = useState<string | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishSuccess, setPublishSuccess] = useState<string | null>(null);
   const [remappingId, setRemappingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,7 +160,13 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
   async function handleAnalyzePyqs() {
     setAnalyzingPyq(true);
     setError(null);
+    setPyqSummary(null);
+    setPyqWarning(null);
     const readyPyqs = docs.filter((d) => d.kind === "pyq" && d.status === "ready");
+    let totalAnalyzed = 0;
+    let totalMapped = 0;
+    const collectedWarnings: string[] = [];
+
     try {
       for (let i = 0; i < readyPyqs.length; i++) {
         setPyqProgressLabel(`Analysing ${i + 1}/${readyPyqs.length}...`);
@@ -166,7 +183,21 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
           setError(json.error || "Could not analyse past-year papers.");
           return;
         }
+        totalAnalyzed += Number(json.questionsAnalyzed ?? 0);
+        totalMapped += Number(json.questionsMapped ?? 0);
+        if (typeof json.warning === "string" && json.warning.trim()) {
+          collectedWarnings.push(json.warning.trim());
+        } else if (json.mappingFailed || json.mappingSkipped) {
+          collectedWarnings.push(
+            "Some questions could not be auto-mapped to topics. Assign them manually below."
+          );
+        }
       }
+      setPyqSummary(`${totalMapped} of ${totalAnalyzed} questions mapped`);
+      if (collectedWarnings.length > 0) {
+        setPyqWarning(collectedWarnings.join(" "));
+      }
+      window.dispatchEvent(new Event("padhado-usage-updated"));
       await loadWorkspace();
     } catch {
       setError("Network error while analysing PYQs. Please try again.");
@@ -247,6 +278,8 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
     return <PageSkeleton />;
   }
 
+  const isLinked = subject.sourceType === "linked";
+  const isPackRemoved = isLinked && subject.packStatus === "removed";
   const pyqReady = docs.some((d) => d.kind === "pyq" && d.status === "ready");
   const readyCount = docs.filter((d) => d.status === "ready").length;
   const topicById = new Map(topics.map((t) => [t.id, t]));
@@ -255,41 +288,119 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
   return (
     <AppShell
       title={subject.name}
-      subtitle={subject.examDate ? `Exam on ${subject.examDate}` : "Subject workspace"}
+      subtitle={
+        isLinked
+          ? `Shared Library Pack${subject.packLicense ? ` • ${subject.packLicense}` : ""}`
+          : subject.examDate
+            ? `Exam on ${subject.examDate}`
+            : "Subject workspace"
+      }
       backHref="/dashboard"
       backLabel="Back to subjects"
     >
       <div className="space-y-4">
-        {/* Quick Upload + Status Bar */}
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5">
-          <div className="text-xs text-text-muted">
-            <span className="font-semibold text-text">
-              {docs.filter((d) => d.kind === "notes").length}
-            </span>{" "}
-            notes •{" "}
-            <span className="font-semibold text-text">
-              {docs.filter((d) => d.kind === "pyq").length}
-            </span>{" "}
-            PYQs •{" "}
-            <span className="font-semibold text-text">
-              {readyCount}/{docs.length}
-            </span>{" "}
-            processed •{" "}
-            <span className="font-semibold text-text">{allLeafTopics.length}</span> topics
-          </div>
-          <Link
-            href={`/subjects/${subject.id}/upload`}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg"
+        {isPackRemoved && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 space-y-2 text-xs text-rose-800 dark:text-rose-200"
           >
-            <Upload className="h-4 w-4" />
-            Upload Files
-          </Link>
+            <p className="font-semibold text-sm">This pack was removed</p>
+            <p>
+              This shared study pack is no longer available in the Public Library. Your own
+              study progress and quiz history remain in your account.
+            </p>
+          </div>
+        )}
+
+        {/* Quick Upload / Publish + Status Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5">
+          <div className="text-xs text-text-muted">
+            {isLinked ? (
+              <>
+                <span className="font-semibold text-text">{allLeafTopics.length}</span> topics •{" "}
+                <span className="font-semibold text-text">{questions.length}</span> PYQs •{" "}
+                <span>Linked read-only copy</span>
+              </>
+            ) : (
+              <>
+                <span className="font-semibold text-text">
+                  {docs.filter((d) => d.kind === "notes").length}
+                </span>{" "}
+                notes •{" "}
+                <span className="font-semibold text-text">
+                  {docs.filter((d) => d.kind === "pyq").length}
+                </span>{" "}
+                PYQs •{" "}
+                <span className="font-semibold text-text">
+                  {readyCount}/{docs.length}
+                </span>{" "}
+                processed •{" "}
+                <span className="font-semibold text-text">{allLeafTopics.length}</span> topics
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isLinked ? (
+              <button
+                type="button"
+                disabled
+                title="Editable personal forks are coming in a future update"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-surface-elevated px-3 text-xs font-medium text-text-muted opacity-70"
+              >
+                Make my own editable copy (Coming soon)
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPublishOpen(true)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface-elevated px-3 text-xs font-semibold text-text hover:border-accent/60"
+                >
+                  <Globe className="h-4 w-4 text-accent" />
+                  Publish to Library
+                </button>
+                <Link
+                  href={`/subjects/${subject.id}/upload`}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg"
+                >
+                  <Upload className="h-4 w-4" />
+                  Upload Files
+                </Link>
+              </>
+            )}
+          </div>
         </div>
+
+        {publishSuccess && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-300"
+          >
+            {publishSuccess}
+          </div>
+        )}
+
+        <PublishPackModal
+          subjectId={subject.id}
+          subjectName={subject.name}
+          open={publishOpen}
+          onClose={() => setPublishOpen(false)}
+          onPublished={(packId) => {
+            setPublishSuccess(
+              packId
+                ? `Published! Others can now find this pack in the Public Library.`
+                : "Pack unpublished from the Public Library."
+            );
+            void loadWorkspace();
+          }}
+        />
+
+        <UsageMeter compact />
 
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -655,7 +766,7 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
                                     band === "high"
                                       ? "bg-accent/15 text-accent"
                                       : band === "medium"
-                                        ? "bg-amber-500/15 text-amber-300"
+                                        ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                                         : "bg-surface-elevated text-text-muted"
                                   }`}
                                 >
@@ -728,12 +839,38 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
             </div>
 
             {(!pyqReady || allLeafTopics.length === 0) && (
-              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
                 {!pyqReady
                   ? docs.some((d) => d.kind === "pyq")
                     ? "Your uploaded PYQ paper still needs processing. Open Upload Files and tap Retry (or re-upload) first."
                     : "Upload and finish processing at least one PYQ paper first."
                   : "Build your Topic Map first so PYQ questions can be mapped to topics."}
+              </div>
+            )}
+
+            {pyqWarning && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+              >
+                {pyqWarning}
+              </div>
+            )}
+
+            {(pyqSummary || questions.length > 0) && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface-elevated px-4 py-2.5 text-xs"
+              >
+                <span className="font-semibold text-text">
+                  {pyqSummary ||
+                    `${questions.filter((q) => Boolean(q.topicId)).length} of ${questions.length} questions mapped`}
+                </span>
+                {questions.some((q) => !q.topicId) && (
+                  <span className="text-amber-800 dark:text-amber-300">
+                    {questions.filter((q) => !q.topicId).length} unmapped — tap dropdown below to assign
+                  </span>
+                )}
               </div>
             )}
 
