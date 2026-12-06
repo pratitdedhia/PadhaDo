@@ -1,0 +1,76 @@
+{
+  "subject": {
+    "name": "DBMS (Demo Reference)",
+    "examDate": "2026-12-20"
+  },
+  "units": [
+    {
+      "title": "Unit 3: Relational Database Design",
+      "chapters": [
+        {
+          "title": "Normalisation",
+          "topics": [
+            {
+              "title": "Boyce-Codd Normal Form (BCNF)",
+              "estimatedMinutes": 4,
+              "sampleLesson": {
+                "simpleExplanation": "A table is in BCNF if every determinant in every non-trivial functional dependency is a superkey. Even when a table satisfies 3NF, overlapping candidate keys can still leave duplicate facts behind. Splitting the table along the violating dependency removes update and delete anomalies cleanly.",
+                "examAnswer": "1. State definition: For every functional dependency X -> Y in R, either Y is a subset of X or X is a superkey.\n2. Contrast with 3NF: 3NF allows prime attributes on the RHS; BCNF does not.\n3. Decomposition guarantees lossless join, though dependency preservation is not always guaranteed.",
+                "visualAid": {
+                  "kind": "formula",
+                  "label": "BCNF Condition",
+                  "content": "∀ X -> Y (non-trivial): X must be a Superkey of R"
+                },
+                "sourceCitations": [
+                  {
+                    "fileName": "DBMS_Unit3_Notes.pdf",
+                    "pageNumber": 14,
+                    "excerpt": "A relation R is in BCNF if for every non-trivial functional dependency X -> Y, X is a superkey."
+                  }
+                ]
+              }
+            },
+            {
+              "title": "Lossless Join Decomposition",
+              "estimatedMinutes": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Unit 4: Transaction Management",
+      "chapters": [
+        {
+          "title": "Concurrency Control",
+          "topics": [
+            {
+              "title": "Two-Phase Locking (2PL)",
+              "estimatedMinutes": 5
+            },
+            {
+              "title": "Deadlock Prevention & Detection",
+              "estimatedMinutes": 4
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleQuestions": [
+    {
+      "questionNumber": "Q3(a)",
+      "year": 2024,
+      "marks": 10,
+      "topicTitle": "Boyce-Codd Normal Form (BCNF)",
+      "questionText": "Define BCNF. Explain with an example why a relation in 3NF may not be in BCNF."
+    },
+    {
+      "questionNumber": "Q4(b)",
+      "year": 2023,
+      "marks": 8,
+      "topicTitle": "Two-Phase Locking (2PL)",
+      "questionText": "Explain Strict Two-Phase Locking and show how it prevents cascading aborts."
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny everything outside explicit user-owned paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && (!('streakCount' in request.resource.data) || request.resource.data.streakCount == 0)
+        && (!('lastStudyDate' in request.resource.data) || request.resource.data.lastStudyDate == null);
+      allow update: if isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['streakCount', 'lastStudyDate', 'createdAt']);
+      allow delete: if false; // Full account deletion runs via server Admin SDK
+
+      // Daily usage & quota counters are strictly server-controlled
+      match /usage/{dateId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /subjects/{subjectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.name, 80)
+          && (!('documentCount' in request.resource.data) || request.resource.data.documentCount == 0);
+        allow update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.name, 80)
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['documentCount', 'createdAt']);
+        allow delete: if isOwner(userId);
+
+        // Server-controlled collections (ingestion, embeddings, topics, PYQs, lessons, quizzes)
+        match /documents/{docId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /jobs/{jobId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /chunks/{chunkId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /topics/{topicId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /papers/{paperId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /questions/{questionId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /lessons/{lessonId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /quizzes/{quizId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+        match /quizAttempts/{attemptId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
+        }
+
+        // Progress: client can toggle like/save/status; Leitner & mastery are server-controlled
+        match /progress/{topicId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && request.resource.data.status in ['unseen', 'known', 'needs_revision']
+            && (!('leitnerBox' in request.resource.data) || request.resource.data.leitnerBox == 1)
+            && (!('masteryPct' in request.resource.data) || request.resource.data.masteryPct == 0)
+            && (!('nextReviewAt' in request.resource.data));
+          allow update: if isOwner(userId)
+            && request.resource.data.status in ['unseen', 'known', 'needs_revision']
+            && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['leitnerBox', 'masteryPct', 'nextReviewAt']);
+          allow delete: if isOwner(userId);
+        }
+
+        // Feedback reports: owner can read and submit bounded reports
+        match /feedbackReports/{reportId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && isNonEmptyString(request.resource.data.reason, 120)
+            && (!('details' in request.resource.data)
+              || request.resource.data.details == null
+              || (request.resource.data.details is string && request.resource.data.details.size() <= 1000));
+          allow update, delete: if false;
+        }
+      }
+    }
+  }
+}
