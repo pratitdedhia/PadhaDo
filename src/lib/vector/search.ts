@@ -64,13 +64,21 @@ export async function searchSubjectChunks(params: {
   uid: string;
   subjectId: string;
   packId?: string | null;
+  packVersion?: number | null;
   queryEmbedding: number[];
   limit?: number;
   kindFilter?: "notes" | "pyq";
 }): Promise<RetrievedChunk[]> {
-  const { db, uid, subjectId, packId, queryEmbedding, limit = 6, kindFilter } = params;
+  const { db, uid, subjectId, packId, packVersion, queryEmbedding, limit = 6, kindFilter } = params;
   const chunksCol = packId
-    ? db.collection("publicPacks").doc(packId).collection("chunks")
+    ? packVersion && packVersion >= 1
+      ? db
+          .collection("publicPacks")
+          .doc(packId)
+          .collection("versions")
+          .doc(String(packVersion))
+          .collection("chunks")
+      : db.collection("publicPacks").doc(packId).collection("chunks")
     : db
         .collection("users")
         .doc(uid)

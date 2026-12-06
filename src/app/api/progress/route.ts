@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
+import { resolvePackContentRoot } from "@/lib/library/resolve-subject";
 
 export async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
       if (!packSnap.exists || packSnap.data()?.visibilityStatus !== "active") {
         continue;
       }
-      topicSourceRef = packRef;
+      topicSourceRef = resolvePackContentRoot(packRef, packSnap.data() || {});
     }
 
     const [topicsSnap, progSnap] = await Promise.all([

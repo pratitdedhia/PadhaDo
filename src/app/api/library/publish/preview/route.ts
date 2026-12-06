@@ -3,6 +3,7 @@ import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
+import { scanPackContentForPii } from "@/lib/library/pii-scan";
 import { LIBRARY_LIMITS } from "@/lib/validation/library";
 
 export async function GET(request: NextRequest) {
@@ -80,6 +81,29 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const topicData = topicsSnap.docs.map((d) => d.data());
+  const chunkData = chunksSnap.docs.map((d) => d.data());
+  const questionData = questionsSnap.docs.map((d) => d.data());
+  const lessonData = lessonsSnap.docs
+    .filter((d) => !d.data()?.insufficientMaterial)
+    .map((d) => d.data());
+
+  const piiFindings = scanPackContentForPii({
+    includeNoteText: true,
+    topics: topicData,
+    chunks: chunkData,
+    questions: questionData,
+    lessons: lessonData,
+  });
+
+  const piiFindingsWithoutNotes = scanPackContentForPii({
+    includeNoteText: false,
+    topics: topicData,
+    chunks: [],
+    questions: questionData,
+    lessons: lessonData,
+  });
+
   return NextResponse.json({
     preview: {
       subjectId,
@@ -94,6 +118,8 @@ export async function GET(request: NextRequest) {
         maxChunks: LIBRARY_LIMITS.MAX_CHUNKS_PER_PACK,
         maxQuestions: LIBRARY_LIMITS.MAX_QUESTIONS_PER_PACK,
       },
+      piiFindings,
+      piiFindingsWithoutNotes,
       existingPack,
     },
   });

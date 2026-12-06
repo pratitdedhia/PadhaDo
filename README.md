@@ -49,10 +49,16 @@ Mobile-first PWA where students upload their college notes and past-year questio
      npx firebase-tools deploy --only firestore:rules,firestore:indexes --project padhado-ed5b3
      ```
    - **Firestore TTL Policy for Rate Limits**: in Google Cloud / Firebase Console (**Firestore → Time-to-live**), create a TTL policy on collection group `_rateLimits` targeting field `expiresAt` so expired rate-limit bucket documents are automatically purged.
-   - **App Check (reCAPTCHA v3)** *(enforce in production)*:
-     1. In Firebase Console → **Build → App Check → Apps**, register your web app with **reCAPTCHA v3** (site key -> `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`, secret key in Firebase App Check) and set a token TTL (e.g., 1 hour).
-     2. In **App Check → APIs**, enforce App Check on **Cloud Firestore** and **Authentication**.
-     3. Set `APP_CHECK_ENFORCED=true` in production environment variables so API routes also verify `X-Firebase-AppCheck`.
+   - **App Check (reCAPTCHA v3)** *(strongly recommended / required for production hardening)*:
+     1. Open [Google reCAPTCHA Admin Console](https://www.google.com/recaptcha/admin/create), choose **Score based (v3)**, add your production domain(s) (and `localhost` for testing if needed), and copy both the **Site key** and **Secret key**.
+     2. In **Firebase Console → Build → App Check → Apps**, register your PadhaDo web app with **reCAPTCHA v3**, paste the reCAPTCHA **Secret key**, and set a token TTL (e.g. `1 hour`).
+     3. In **Firebase Console → Build → App Check → APIs**, click **Enforce** on **Cloud Firestore** and **Authentication**.
+     4. Set both environment variables in your production host (and `.env.local` for testing):
+        ```env
+        NEXT_PUBLIC_RECAPTCHA_SITE_KEY=<your-recaptcha-v3-site-key>
+        APP_CHECK_ENFORCED=true
+        ```
+        In production, if `APP_CHECK_ENFORCED` is not `"true"`, server startup emits a prominent security warning in logs.
    - **Admin Moderator Claims**:
      Assign moderator custom claims strictly from the server CLI (never from web UI):
      ```bash

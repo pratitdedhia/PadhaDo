@@ -125,7 +125,11 @@ export function pickPublicQuestionSnapshot(raw: Record<string, unknown>) {
   };
 }
 
-export function pickPublicLessonSnapshot(topicId: string, raw: Record<string, unknown>) {
+export function pickPublicLessonSnapshot(
+  topicId: string,
+  raw: Record<string, unknown>,
+  includeNoteText = true
+) {
   const visual = (raw.visualAid as Record<string, unknown> | undefined) ?? {};
   const rawCitations = Array.isArray(raw.sourceCitations) ? raw.sourceCitations : [];
   return {
@@ -147,14 +151,17 @@ export function pickPublicLessonSnapshot(topicId: string, raw: Record<string, un
       label: stripExternalUrls(sanitizePlainText(String(visual.label ?? ""), 120)),
       content: stripExternalUrls(sanitizePlainText(String(visual.content ?? ""), 1500)),
     },
-    sourceCitations: rawCitations.slice(0, 3).map((c) => {
-      const cit = (c as Record<string, unknown>) || {};
-      return {
-        fileName: "Shared Pack Notes",
-        pageNumber: Math.max(1, Number(cit.pageNumber ?? 1)),
-        excerpt: stripExternalUrls(sanitizePlainText(String(cit.excerpt ?? ""), 140)),
-      };
-    }),
+    // When "Include my note text" is off, strip all verbatim note excerpts & citations
+    sourceCitations: includeNoteText
+      ? rawCitations.slice(0, 3).map((c) => {
+          const cit = (c as Record<string, unknown>) || {};
+          return {
+            fileName: "Shared Pack Notes",
+            pageNumber: Math.max(1, Number(cit.pageNumber ?? 1)),
+            excerpt: stripExternalUrls(sanitizePlainText(String(cit.excerpt ?? ""), 140)),
+          };
+        })
+      : [],
   };
 }
 

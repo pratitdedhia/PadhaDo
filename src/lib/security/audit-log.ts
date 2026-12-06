@@ -12,6 +12,7 @@ export type SecurityAuditEvent =
   | "pack_import"
   | "pack_report"
   | "pack_auto_hidden"
+  | "pack_flagged_admin_review"
   | "copyright_report"
   | "admin_action";
 

@@ -8,6 +8,7 @@ import { commitChunkedBatch } from "@/lib/analytics/recompute-server";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { logSecurityEvent } from "@/lib/security/audit-log";
 import { adminPackActionSchema } from "@/lib/validation/library";
+import { deleteAllPackSnapshots } from "@/lib/library/versions";
 
 export async function POST(
   request: NextRequest,
@@ -75,20 +76,11 @@ export async function POST(
     return NextResponse.json({ ok: true, visibilityStatus: "active" });
   }
 
-  // Takedown or block_publisher: delete shared snapshot content cleanly while leaving a tombstone
-  const [topicsSnap, chunksSnap, questionsSnap, lessonsSnap] = await Promise.all([
-    packRef.collection("topics").get(),
-    packRef.collection("chunks").get(),
-    packRef.collection("questions").get(),
-    packRef.collection("lessons").get(),
-  ]);
+  // Takedown or block_publisher: delete all versioned snapshots cleanly while leaving a tombstone
+  await deleteAllPackSnapshots(ctx.db, packRef);
 
   const ownerUid = ownerSnap.exists ? String(ownerSnap.data()?.ownerUid ?? "") : "";
   const ops: Array<(batch: WriteBatch) => void> = [
-    ...topicsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...chunksSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...questionsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...lessonsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
     (b) =>
       b.update(packRef, {
         visibilityStatus: "taken_down",

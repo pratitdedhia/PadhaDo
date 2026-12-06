@@ -17,9 +17,27 @@ export type ResolvedSubjectResult =
       subjectRef: DocumentReference;
       subjectData: Record<string, unknown>;
       contentRef: DocumentReference;
+      packRef: DocumentReference | null;
       packId: string | null;
+      packVersion: number | null;
       packData: Record<string, unknown> | null;
     };
+
+/**
+ * Resolves the content root for a Public Library pack.
+ * Versioned packs store their active snapshot under `versions/{activeVersion}`;
+ * legacy snapshots without `activeVersion` fall back directly to `packRef`.
+ */
+export function resolvePackContentRoot(
+  packRef: DocumentReference,
+  packData?: Record<string, unknown> | null
+): DocumentReference {
+  const activeVersion = packData?.activeVersion;
+  if (typeof activeVersion === "number" && Number.isInteger(activeVersion) && activeVersion >= 1) {
+    return packRef.collection("versions").doc(String(activeVersion));
+  }
+  return packRef;
+}
 
 /**
  * Resolves a student's subject under `users/{uid}/subjects/{subjectId}`.
@@ -52,7 +70,9 @@ export async function resolveAccessibleSubject(
       subjectRef,
       subjectData,
       contentRef: subjectRef,
+      packRef: null,
       packId: null,
+      packVersion: null,
       packData: null,
     };
   }
@@ -74,13 +94,20 @@ export async function resolveAccessibleSubject(
     };
   }
 
+  const activeVersion =
+    typeof packData?.activeVersion === "number" && packData.activeVersion >= 1
+      ? packData.activeVersion
+      : null;
+
   return {
     status: "ok",
     isLinked: true,
     subjectRef,
     subjectData,
-    contentRef: packRef,
+    contentRef: resolvePackContentRoot(packRef, packData),
+    packRef,
     packId,
+    packVersion: activeVersion,
     packData,
   };
 }

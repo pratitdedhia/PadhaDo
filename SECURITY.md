@@ -33,6 +33,6 @@
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability, privacy issue, or data leak:
-- Email **security@padhado.app** (or **support@padhado.app**) with steps to reproduce and affected endpoints.
+- Use your repository's private **Security Advisories** channel or contact the deployment's Grievance / Security contact listed on `/contact` with steps to reproduce and affected endpoints.
 - Please do not test against other students' accounts or publicly disclose details until we investigate and deploy a fix.
 - We aim to acknowledge reports within **48 hours** and resolve verified security issues promptly.

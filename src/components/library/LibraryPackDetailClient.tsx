@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
+import { getSiteLegalConfig } from "@/lib/site-config";
 import type { PublicPackDto } from "@/lib/library/allowlist";
 import { REPORT_REASONS } from "@/lib/validation/library";
 
@@ -414,8 +415,22 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
                     placeholder="Identify the copyrighted material and confirm you are the owner or authorized representative."
                     className="w-full rounded-xl border border-border bg-bg p-3 text-xs text-text"
                   />
-                  <div className="flex items-center justify-between text-[11px] text-text-muted">
-                    <span>You can also email copyright@padhado.app</span>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-text-muted">
+                    {getSiteLegalConfig().copyrightEmail ? (
+                      <span>
+                        Or email{" "}
+                        <a
+                          href={`mailto:${getSiteLegalConfig().copyrightEmail}`}
+                          className="underline hover:text-text"
+                        >
+                          {getSiteLegalConfig().copyrightEmail}
+                        </a>
+                      </span>
+                    ) : (
+                      <Link href="/terms#copyright" className="underline hover:text-text">
+                        Read takedown process
+                      </Link>
+                    )}
                     <button
                       type="submit"
                       disabled={submittingCopyright}

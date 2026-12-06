@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { subjectRef, contentRef, isLinked, packId, packData } = resolved;
+  const { subjectRef, contentRef, isLinked, packData } = resolved;
 
   const topicDocs = await Promise.all(
     topicIds.map((id) => contentRef.collection("topics").doc(id).get())
@@ -122,7 +122,8 @@ export async function POST(request: NextRequest) {
         db: ctx.db,
         uid: ctx.user.uid,
         subjectId,
-        packId,
+        packId: resolved.packId,
+        packVersion: resolved.packVersion,
         queryEmbedding: qVec,
         limit: 6,
       });

@@ -63,6 +63,7 @@ export const publishPackSchema = z.object({
   license: z.enum(LICENSE_OPTIONS).default("CC-BY-NC-SA-4.0"),
   includeNoteText: z.boolean().default(true),
   showAuthorName: z.boolean().default(false),
+  redactPii: z.boolean().default(false),
   confirmOwnWork: z.literal(true, {
     message: "Please confirm you wrote this material or have permission to share it.",
   }),

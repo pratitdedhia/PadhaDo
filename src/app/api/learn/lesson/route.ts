@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contentRef, isLinked, packId, packData, subjectData } = resolved;
+  const { contentRef, isLinked, packId, packVersion, packData, subjectData } = resolved;
 
   const [topicSnap, lessonSnap, questionsSnap] = await Promise.all([
     contentRef.collection("topics").doc(topicId).get(),
@@ -109,9 +109,12 @@ export async function POST(request: NextRequest) {
             content: stripExternalUrls(String(cachedVisual.content ?? "")),
           },
           relatedPyq: topPyq,
-          sourceCitations: Array.isArray(cached.sourceCitations)
-            ? cached.sourceCitations
-            : [],
+          sourceCitations:
+            isLinked && packData?.includeNoteText === false
+              ? []
+              : Array.isArray(cached.sourceCitations)
+                ? cached.sourceCitations
+                : [],
         },
       });
     }
@@ -176,6 +179,7 @@ export async function POST(request: NextRequest) {
       uid: ctx.user.uid,
       subjectId,
       packId,
+      packVersion,
       queryEmbedding: queryVec,
       limit: 6,
       kindFilter: "notes",
@@ -187,6 +191,7 @@ export async function POST(request: NextRequest) {
         uid: ctx.user.uid,
         subjectId,
         packId,
+        packVersion,
         queryEmbedding: queryVec,
         limit: 6,
       });

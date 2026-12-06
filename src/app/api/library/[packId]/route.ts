@@ -4,6 +4,7 @@ import {
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import { buildPublicPackMetadataDto } from "@/lib/library/allowlist";
+import { resolvePackContentRoot } from "@/lib/library/resolve-subject";
 
 export async function GET(
   request: NextRequest,
@@ -27,9 +28,8 @@ export async function GET(
   if ("errorResponse" in ctx) return ctx.errorResponse;
 
   const packRef = ctx.db.collection("publicPacks").doc(packId);
-  const [packSnap, topicsSnap, linkedSnap, ownerSnap] = await Promise.all([
+  const [packSnap, linkedSnap, ownerSnap] = await Promise.all([
     packRef.get(),
-    packRef.collection("topics").orderBy("sortOrder", "asc").limit(35).get(),
     ctx.db
       .collection("users")
       .doc(ctx.user.uid)
@@ -55,6 +55,13 @@ export async function GET(
       { status: 410 }
     );
   }
+
+  const contentRoot = resolvePackContentRoot(packRef, raw);
+  const topicsSnap = await contentRoot
+    .collection("topics")
+    .orderBy("sortOrder", "asc")
+    .limit(35)
+    .get();
 
   const dto = buildPublicPackMetadataDto(packSnap.id, raw);
   const sampleTopics = topicsSnap.docs.map((d) => ({

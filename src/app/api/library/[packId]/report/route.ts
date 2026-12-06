@@ -1,12 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { getAdminAuth } from "@/lib/firebase-admin";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { logSecurityEvent } from "@/lib/security/audit-log";
-import { LIBRARY_LIMITS, reportPackSchema } from "@/lib/validation/library";
+import {
+  evaluatePackAutoHide,
+  getAccountAgeDays,
+  MIN_REPORTER_ACCOUNT_AGE_DAYS,
+} from "@/lib/library/moderation";
+import { reportPackSchema } from "@/lib/validation/library";
 
 export async function POST(
   request: NextRequest,
@@ -48,7 +54,23 @@ export async function POST(
   const reportRef = packRef.collection("reports").doc(ctx.user.uid);
   const note = parsed.data.note ? sanitizePlainText(parsed.data.note, 600) : null;
 
+  let accountAgeDays = 0;
+  try {
+    const auth = getAdminAuth() as {
+      getUser?: (uid: string) => Promise<{ metadata?: { creationTime?: string } }>;
+    };
+    if (typeof auth.getUser === "function") {
+      const userRecord = await auth.getUser(ctx.user.uid);
+      accountAgeDays = getAccountAgeDays(userRecord.metadata?.creationTime);
+    }
+  } catch {
+    accountAgeDays = 0;
+  }
+  const countsTowardAutoHide = accountAgeDays >= MIN_REPORTER_ACCOUNT_AGE_DAYS;
+
   let autoHidden = false;
+  let requiresAdminConfirmation = false;
+  let usedThreshold: number | null = null;
   let reportCount = 0;
 
   try {
@@ -64,21 +86,41 @@ export async function POST(
 
       const pData = packSnap.data() || {};
       const currentCount = Math.max(0, Number(pData.reportCount ?? 0));
+      const currentEligibleCount = Math.max(
+        0,
+        Number(pData.eligibleReportCount ?? 0)
+      );
       const isNewReporter = !existingReport.exists;
+      const wasCountedPreviously =
+        existingReport.exists &&
+        existingReport.data()?.countsTowardAutoHide === true;
+
       reportCount = isNewReporter ? currentCount + 1 : currentCount;
+      const eligibleReportCount =
+        !wasCountedPreviously && countsTowardAutoHide
+          ? currentEligibleCount + 1
+          : currentEligibleCount;
 
       tx.set(reportRef, {
         reason: parsed.data.reason,
         note,
+        countsTowardAutoHide,
+        reporterAgeDays: Math.floor(accountAgeDays),
         updatedAt: FieldValue.serverTimestamp(),
         createdAt: existingReport.exists
           ? existingReport.data()?.createdAt ?? FieldValue.serverTimestamp()
           : FieldValue.serverTimestamp(),
       });
 
+      const evaluation = evaluatePackAutoHide({
+        usersCount: Number(pData.usersCount ?? 0),
+        eligibleReportCount,
+      });
+      usedThreshold = evaluation.threshold;
+      requiresAdminConfirmation = evaluation.requiresAdminConfirmation;
+
       const shouldAutoHide =
-        reportCount >= LIBRARY_LIMITS.REPORT_AUTO_HIDE_THRESHOLD &&
-        pData.visibilityStatus === "active";
+        evaluation.shouldAutoHide && pData.visibilityStatus === "active";
 
       if (shouldAutoHide) {
         autoHidden = true;
@@ -86,6 +128,10 @@ export async function POST(
 
       tx.update(packRef, {
         reportCount,
+        eligibleReportCount,
+        ...(evaluation.requiresAdminConfirmation
+          ? { needsAdminReview: true }
+          : {}),
         ...(shouldAutoHide ? { visibilityStatus: "hidden_by_reports" } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -116,7 +162,16 @@ export async function POST(
       actorUid: ctx.user.uid,
       targetId: packId,
       scope: "library_report",
-      reasonCode: `threshold_${LIBRARY_LIMITS.REPORT_AUTO_HIDE_THRESHOLD}`,
+      reasonCode: `threshold_${usedThreshold ?? "admin"}`,
+    });
+  } else if (requiresAdminConfirmation) {
+    logSecurityEvent({
+      event: "pack_flagged_admin_review",
+      outcome: "warn",
+      actorUid: ctx.user.uid,
+      targetId: packId,
+      scope: "library_report",
+      reasonCode: "popular_pack_requires_admin",
     });
   }
 
@@ -124,6 +179,8 @@ export async function POST(
     {
       ok: true,
       autoHidden,
+      countedTowardAutoHide: countsTowardAutoHide,
+      requiresAdminConfirmation,
       message: autoHidden
         ? "Thank you. This pack has been temporarily hidden while moderators review it."
         : "Report received. Thank you for helping keep the library safe and accurate.",

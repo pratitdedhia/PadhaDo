@@ -79,6 +79,11 @@ vi.mock("@/lib/firebase-admin", () => {
     getAdminDb: () => fakeDb,
     getAdminAuth: () => ({
       deleteUser: async () => undefined,
+      getUser: async () => ({
+        metadata: {
+          creationTime: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+        },
+      }),
     }),
     verifyFirebaseRequest: vi.fn(async (req: Pick<NextRequest, "headers">) => {
       const hdr = req.headers.get("authorization") || "";

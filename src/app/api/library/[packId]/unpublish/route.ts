@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
+import { FieldValue } from "firebase-admin/firestore";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
-import { commitChunkedBatch } from "@/lib/analytics/recompute-server";
 import { logSecurityEvent } from "@/lib/security/audit-log";
+import { deleteAllPackSnapshots } from "@/lib/library/versions";
 
 export async function POST(
   request: NextRequest,
@@ -46,42 +46,29 @@ export async function POST(
     );
   }
 
-  const [topicsSnap, chunksSnap, questionsSnap, lessonsSnap] = await Promise.all([
-    packRef.collection("topics").get(),
-    packRef.collection("chunks").get(),
-    packRef.collection("questions").get(),
-    packRef.collection("lessons").get(),
-  ]);
+  await deleteAllPackSnapshots(ctx.db, packRef);
 
-  const ops: Array<(batch: WriteBatch) => void> = [
-    ...topicsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...chunksSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...questionsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ...lessonsSnap.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    (b) =>
-      b.set(
-        packRef,
-        {
-          visibilityStatus: "unpublished",
-          topicCount: 0,
-          chunkCount: 0,
-          questionCount: 0,
-          lessonCount: 0,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      ),
-    (b) =>
-      b.delete(
-        ctx.db
-          .collection("users")
-          .doc(ctx.user.uid)
-          .collection("publishedPacks")
-          .doc(packId)
-      ),
-  ];
-
-  await commitChunkedBatch(ctx.db, ops);
+  const batch = ctx.db.batch();
+  batch.set(
+    packRef,
+    {
+      visibilityStatus: "unpublished",
+      topicCount: 0,
+      chunkCount: 0,
+      questionCount: 0,
+      lessonCount: 0,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.delete(
+    ctx.db
+      .collection("users")
+      .doc(ctx.user.uid)
+      .collection("publishedPacks")
+      .doc(packId)
+  );
+  await batch.commit();
 
   logSecurityEvent({
     event: "pack_unpublish",

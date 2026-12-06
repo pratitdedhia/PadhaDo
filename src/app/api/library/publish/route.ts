@@ -9,6 +9,8 @@ import {
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { commitChunkedBatch } from "@/lib/analytics/recompute-server";
 import { logSecurityEvent } from "@/lib/security/audit-log";
+import { deletePackVersionSnapshot } from "@/lib/library/versions";
+import { redactPiiInText, scanPackContentForPii } from "@/lib/library/pii-scan";
 import { LIBRARY_LIMITS, publishPackSchema } from "@/lib/validation/library";
 import {
   buildPublicPackMetadataDto,
@@ -100,6 +102,7 @@ export async function POST(request: NextRequest) {
 
   let isNewPack = true;
   let nextVersion = 1;
+  let oldActiveVersion: number | null = null;
   let existingUsersCount = 0;
   let existingPackRef = ctx.db.collection("publicPacks").doc();
 
@@ -117,8 +120,14 @@ export async function POST(request: NextRequest) {
     ) {
       isNewPack = false;
       existingPackRef = candidateRef;
-      nextVersion = Math.max(1, Number(pSnap.data()?.version ?? 1)) + 1;
-      existingUsersCount = Math.max(0, Number(pSnap.data()?.usersCount ?? 0));
+      const pData = pSnap.data() || {};
+      const currentVer = Math.max(1, Number(pData.activeVersion ?? pData.version ?? 1));
+      oldActiveVersion =
+        typeof pData.activeVersion === "number" && pData.activeVersion >= 1
+          ? pData.activeVersion
+          : null;
+      nextVersion = currentVer + 1;
+      existingUsersCount = Math.max(0, Number(pData.usersCount ?? 0));
     }
   }
 
@@ -159,22 +168,33 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: qualityCheck.reason }, { status: 400 });
   }
 
-  // Clear old snapshot subcollections on republish before writing new version
-  if (!isNewPack) {
-    const [oldTopics, oldChunks, oldQuestions, oldLessons] = await Promise.all([
-      existingPackRef.collection("topics").get(),
-      existingPackRef.collection("chunks").get(),
-      existingPackRef.collection("questions").get(),
-      existingPackRef.collection("lessons").get(),
-    ]);
-    const clearOps: Array<(batch: WriteBatch) => void> = [
-      ...oldTopics.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-      ...oldChunks.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-      ...oldQuestions.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-      ...oldLessons.docs.map((d) => (b: WriteBatch) => b.delete(d.ref)),
-    ];
-    await commitChunkedBatch(ctx.db, clearOps);
+  const piiScan = scanPackContentForPii({
+    includeNoteText: data.includeNoteText,
+    topics: topics.map((t) => t.data),
+    chunks: chunks.map((c) => c.data),
+    questions: questions.map((q) => q.data),
+    lessons: lessons.map((l) => l.data),
+    metadataTexts: [
+      { label: "Title", text: data.title },
+      { label: "Description", text: data.description },
+      { label: "Subject name", text: data.subjectName },
+      { label: "Branch", text: data.branch },
+      { label: "University", text: data.university || "" },
+    ],
+  });
+
+  if (piiScan.totalMatches > 0 && !data.redactPii) {
+    return NextResponse.json(
+      {
+        error: `Found ${piiScan.totalMatches} personal detail(s) (email, phone number, or enrollment/roll number). Remove them or enable auto-redaction before publishing.`,
+        piiFindings: piiScan,
+      },
+      { status: 400 }
+    );
   }
+
+  const maybeRedact = (text: string) =>
+    data.redactPii ? redactPiiInText(text) : text;
 
   const optedAuthorName = data.showAuthorName
     ? sanitizePlainText(
@@ -184,16 +204,19 @@ export async function POST(request: NextRequest) {
     : null;
 
   const packDocFields = {
-    title: sanitizePlainText(data.title, 120),
-    description: sanitizePlainText(data.description, 800),
-    subjectName: sanitizePlainText(data.subjectName, 80),
-    university: data.university ? sanitizePlainText(data.university, 120) : null,
-    branch: sanitizePlainText(data.branch, 80),
+    title: sanitizePlainText(maybeRedact(data.title), 120),
+    description: sanitizePlainText(maybeRedact(data.description), 800),
+    subjectName: sanitizePlainText(maybeRedact(data.subjectName), 80),
+    university: data.university
+      ? sanitizePlainText(maybeRedact(data.university), 120)
+      : null,
+    branch: sanitizePlainText(maybeRedact(data.branch), 80),
     semester: sanitizePlainText(data.semester, 40),
     license: data.license,
     includeNoteText: data.includeNoteText,
     authorName: optedAuthorName,
     version: nextVersion,
+    activeVersion: nextVersion,
     topicCount: topics.length,
     chunkCount: chunks.length,
     questionCount: questions.length,
@@ -201,6 +224,7 @@ export async function POST(request: NextRequest) {
     usersCount: existingUsersCount,
     visibilityStatus: "active" as const,
     reportCount: 0,
+    eligibleReportCount: 0,
     takedownReason: null,
     publishedAt: isNewPack
       ? FieldValue.serverTimestamp()
@@ -208,75 +232,125 @@ export async function POST(request: NextRequest) {
     updatedAt: FieldValue.serverTimestamp(),
   };
 
-  // Remove undefined keys safely for update vs create
   const cleanMeta: Record<string, unknown> = Object.fromEntries(
     Object.entries(packDocFields).filter(([, v]) => v !== undefined)
   );
 
-  const ops: Array<(batch: WriteBatch) => void> = [];
+  // Stage all snapshot data under `versions/{nextVersion}` BEFORE switching `activeVersion`.
+  // If any batch fails mid-publish, the previous version remains live and untouched.
+  const stagedVersionRef = existingPackRef.collection("versions").doc(String(nextVersion));
+  const snapshotOps: Array<(batch: WriteBatch) => void> = [];
 
-  ops.push((batch) => batch.set(existingPackRef, cleanMeta, { merge: true }));
-  ops.push((batch) =>
-    batch.set(existingPackRef.collection("_internal").doc("ownership"), {
-      ownerUid: ctx.user.uid,
-      sourceSubjectId: data.subjectId,
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-  );
-  ops.push((batch) =>
-    batch.set(userRef.collection("publishedPacks").doc(existingPackRef.id), {
-      packId: existingPackRef.id,
-      subjectId: data.subjectId,
-      title: cleanMeta.title,
+  snapshotOps.push((batch) =>
+    batch.set(stagedVersionRef, {
       version: nextVersion,
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-  );
-  ops.push((batch) =>
-    batch.update(subjectRef, {
-      publishedPackId: existingPackRef.id,
-      updatedAt: FieldValue.serverTimestamp(),
+      includeNoteText: data.includeNoteText,
+      createdAt: FieldValue.serverTimestamp(),
     })
   );
 
   for (const t of topics) {
-    ops.push((batch) =>
-      batch.set(
-        existingPackRef.collection("topics").doc(t.id),
-        pickPublicTopicSnapshot(t.data)
-      )
+    const snap = pickPublicTopicSnapshot(t.data);
+    if (data.redactPii) {
+      snap.title = maybeRedact(snap.title);
+    }
+    snapshotOps.push((batch) =>
+      batch.set(stagedVersionRef.collection("topics").doc(t.id), snap)
     );
   }
 
   for (const c of chunks) {
     const snapData = pickPublicChunkSnapshot(c.data);
-    ops.push((batch) =>
-      batch.set(existingPackRef.collection("chunks").doc(c.id), snapData)
+    if (data.redactPii) {
+      snapData.headingPath = snapData.headingPath
+        ? maybeRedact(snapData.headingPath)
+        : null;
+      snapData.text = maybeRedact(snapData.text);
+    }
+    snapshotOps.push((batch) =>
+      batch.set(stagedVersionRef.collection("chunks").doc(c.id), snapData)
     );
   }
 
   for (const q of questions) {
-    ops.push((batch) =>
-      batch.set(
-        existingPackRef.collection("questions").doc(q.id),
-        pickPublicQuestionSnapshot(q.data)
-      )
+    const snap = pickPublicQuestionSnapshot(q.data);
+    if (data.redactPii) {
+      snap.questionNumber = maybeRedact(snap.questionNumber);
+      snap.questionText = maybeRedact(snap.questionText);
+    }
+    snapshotOps.push((batch) =>
+      batch.set(stagedVersionRef.collection("questions").doc(q.id), snap)
     );
   }
 
   for (const l of lessons) {
-    ops.push((batch) =>
-      batch.set(
-        existingPackRef.collection("lessons").doc(l.id),
-        {
-          ...pickPublicLessonSnapshot(l.id, l.data),
-          cachedAt: FieldValue.serverTimestamp(),
-        }
-      )
+    const snap = pickPublicLessonSnapshot(l.id, l.data, data.includeNoteText);
+    if (data.redactPii) {
+      snap.title = maybeRedact(snap.title);
+      snap.simpleExplanation = maybeRedact(snap.simpleExplanation);
+      snap.examAnswer = maybeRedact(snap.examAnswer);
+      snap.visualAid = {
+        ...snap.visualAid,
+        label: maybeRedact(snap.visualAid.label),
+        content: maybeRedact(snap.visualAid.content),
+      };
+      snap.sourceCitations = snap.sourceCitations.map((cit) => ({
+        ...cit,
+        excerpt: maybeRedact(cit.excerpt),
+      }));
+    }
+    snapshotOps.push((batch) =>
+      batch.set(stagedVersionRef.collection("lessons").doc(l.id), {
+        ...snap,
+        cachedAt: FieldValue.serverTimestamp(),
+      })
     );
   }
 
-  await commitChunkedBatch(ctx.db, ops);
+  try {
+    await commitChunkedBatch(ctx.db, snapshotOps);
+  } catch {
+    // Clean up partially written staged version; leave previous live version intact
+    await deletePackVersionSnapshot(ctx.db, stagedVersionRef).catch(() => undefined);
+    return NextResponse.json(
+      { error: "Could not finish publishing this pack version. Your previous version remains unchanged." },
+      { status: 500 }
+    );
+  }
+
+  // Atomically switch pack pointer (`activeVersion`) only after the full staged snapshot succeeds
+  const pointerOps: Array<(batch: WriteBatch) => void> = [
+    (batch) => batch.set(existingPackRef, cleanMeta, { merge: true }),
+    (batch) =>
+      batch.set(existingPackRef.collection("_internal").doc("ownership"), {
+        ownerUid: ctx.user.uid,
+        sourceSubjectId: data.subjectId,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+    (batch) =>
+      batch.set(userRef.collection("publishedPacks").doc(existingPackRef.id), {
+        packId: existingPackRef.id,
+        subjectId: data.subjectId,
+        title: cleanMeta.title,
+        version: nextVersion,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+    (batch) =>
+      batch.update(subjectRef, {
+        publishedPackId: existingPackRef.id,
+        updatedAt: FieldValue.serverTimestamp(),
+      }),
+  ];
+
+  await commitChunkedBatch(ctx.db, pointerOps);
+
+  // Best-effort cleanup of the previous version AFTER the switch has succeeded
+  if (!isNewPack && oldActiveVersion && oldActiveVersion !== nextVersion) {
+    await deletePackVersionSnapshot(
+      ctx.db,
+      existingPackRef.collection("versions").doc(String(oldActiveVersion))
+    ).catch(() => undefined);
+  }
   await consumeDailyQuota(
     ctx.user.uid,
     "publishesCount",

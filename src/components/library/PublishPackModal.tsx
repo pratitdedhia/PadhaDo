@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { LICENSE_OPTIONS } from "@/lib/validation/library";
+import type { PiiScanSummary } from "@/lib/library/pii-scan";
 
 interface PreviewPayload {
   subjectId: string;
@@ -21,6 +22,8 @@ interface PreviewPayload {
   pyqCount: number;
   lessonCount: number;
   sampleTopicTitles: string[];
+  piiFindings?: PiiScanSummary;
+  piiFindingsWithoutNotes?: PiiScanSummary;
   existingPack: {
     id: string;
     title: string;
@@ -65,6 +68,7 @@ export function PublishPackModal({
   const [license, setLicense] = useState<(typeof LICENSE_OPTIONS)[number]>("CC-BY-NC-SA-4.0");
   const [includeNoteText, setIncludeNoteText] = useState(true);
   const [showAuthorName, setShowAuthorName] = useState(false);
+  const [redactPii, setRedactPii] = useState(false);
   const [confirmOwnWork, setConfirmOwnWork] = useState(false);
   const [confirmNoPii, setConfirmNoPii] = useState(false);
   const [acceptTerms, setAcceptTerms] = useState(false);
@@ -87,6 +91,7 @@ export function PublishPackModal({
         }
         const p: PreviewPayload = json.preview;
         setPreview(p);
+        setRedactPii(false);
         if (p.existingPack) {
           setTitle(p.existingPack.title);
           setUniversity(p.existingPack.university);
@@ -133,6 +138,7 @@ export function PublishPackModal({
           license,
           includeNoteText,
           showAuthorName,
+          redactPii,
           confirmOwnWork,
           confirmNoPii,
           acceptTerms,
@@ -253,6 +259,64 @@ export function PublishPackModal({
             </p>
           </div>
         )}
+
+        {(() => {
+          const activePii = includeNoteText
+            ? preview?.piiFindings
+            : preview?.piiFindingsWithoutNotes;
+          if (!activePii || activePii.totalMatches === 0) return null;
+          return (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3.5 space-y-2 text-xs">
+              <div className="flex items-start gap-2 text-rose-800 dark:text-rose-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div>
+                  <p className="font-semibold">
+                    Personal details detected ({activePii.totalMatches}{" "}
+                    {activePii.totalMatches === 1 ? "match" : "matches"})
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed">
+                    Found{" "}
+                    {[
+                      activePii.counts.email > 0
+                        ? `${activePii.counts.email} email(s)`
+                        : null,
+                      activePii.counts.phone > 0
+                        ? `${activePii.counts.phone} phone number(s)`
+                        : null,
+                      activePii.counts.enrollment_id > 0
+                        ? `${activePii.counts.enrollment_id} roll/enrollment ID(s)`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                    . Remove them from your notes or auto-redact them before publishing.
+                  </p>
+                </div>
+              </div>
+              {activePii.samples.length > 0 && (
+                <ul className="space-y-1 pl-6 text-[11px] text-rose-800/90 dark:text-rose-200/90">
+                  {activePii.samples.slice(0, 5).map((sample, idx) => (
+                    <li key={`${sample.category}_${idx}`}>
+                      <span className="font-medium">{sample.location}:</span>{" "}
+                      <code>{sample.masked}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <label className="flex cursor-pointer items-start gap-2.5 border-t border-rose-500/20 pt-2 text-rose-900 dark:text-rose-100">
+                <input
+                  type="checkbox"
+                  checked={redactPii}
+                  onChange={(e) => setRedactPii(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-rose-600"
+                />
+                <span>
+                  Auto-redact detected emails, phone numbers, and roll/enrollment numbers before publishing.
+                </span>
+              </label>
+            </div>
+          );
+        })()}
 
         {error && (
           <div
@@ -436,7 +500,12 @@ export function PublishPackModal({
                 !emailVerified ||
                 !confirmOwnWork ||
                 !confirmNoPii ||
-                !acceptTerms
+                !acceptTerms ||
+                Boolean(
+                  (includeNoteText
+                    ? preview?.piiFindings?.totalMatches
+                    : preview?.piiFindingsWithoutNotes?.totalMatches) && !redactPii
+                )
               }
               className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg disabled:opacity-50"
             >

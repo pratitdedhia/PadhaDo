@@ -32,7 +32,10 @@ export async function POST(
   const subjectsCol = userRef.collection("subjects");
   const packRef = ctx.db.collection("publicPacks").doc(packId);
 
-  // Check if user already linked this pack
+  // Deterministic link document ID guarantees transactional idempotency under concurrent imports
+  const linkedSubjectRef = subjectsCol.doc(`linked_${packId}`);
+
+  // Also check legacy random-ID linked subjects and subject cap before transaction
   const [packSnap, existingLinked, totalSubjectsSnap] = await Promise.all([
     packRef.get(),
     subjectsCol.where("packId", "==", packId).limit(1).get(),
@@ -54,47 +57,84 @@ export async function POST(
     });
   }
 
-  if (totalSubjectsSnap.data().count >= 50) {
-    return NextResponse.json(
-      { error: "Subject limit reached (50 max). Remove an unused subject first." },
-      { status: 400 }
-    );
-  }
-
   const pData = packSnap.data() || {};
-  const newSubjectRef = subjectsCol.doc();
   const displayName = sanitizePlainText(
     String(pData.subjectName ?? pData.title ?? "Shared Subject"),
     80
   );
 
-  // Creates only a small link document under users/{uid}/subjects/{id} — zero chunk/topic copies
-  await ctx.db.runTransaction(async (tx) => {
-    const freshPack = await tx.get(packRef);
-    if (!freshPack.exists || freshPack.data()?.visibilityStatus !== "active") {
-      throw new Error("PACK_UNAVAILABLE");
+  let alreadyImported = false;
+  try {
+    // Creates at most one link document under users/{uid}/subjects/linked_{packId} — zero chunk/topic copies
+    await ctx.db.runTransaction(async (tx) => {
+      const [freshPack, existingDeterministic] = await Promise.all([
+        tx.get(packRef),
+        tx.get(linkedSubjectRef),
+      ]);
+
+      if (existingDeterministic.exists) {
+        alreadyImported = true;
+        return;
+      }
+
+      if (totalSubjectsSnap.data().count >= 50) {
+        throw new Error("SUBJECT_LIMIT_REACHED");
+      }
+
+      if (!freshPack.exists || freshPack.data()?.visibilityStatus !== "active") {
+        throw new Error("PACK_UNAVAILABLE");
+      }
+      const fData = freshPack.data() || {};
+      const curUsers = Math.max(0, Number(fData.usersCount ?? 0));
+
+      tx.set(linkedSubjectRef, {
+        name: displayName,
+        examDate: null,
+        documentCount: 0,
+        sourceType: "linked",
+        packId,
+        packTitle: sanitizePlainText(String(fData.title ?? displayName), 120),
+        packLicense: sanitizePlainText(
+          String(fData.license ?? "CC-BY-NC-SA-4.0"),
+          40
+        ),
+        packVersion: Number(fData.version ?? 1),
+        linkedAt: FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.update(packRef, {
+        usersCount: curUsers + 1,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === "SUBJECT_LIMIT_REACHED") {
+      return NextResponse.json(
+        { error: "Subject limit reached (50 max). Remove an unused subject first." },
+        { status: 400 }
+      );
     }
-    const curUsers = Math.max(0, Number(freshPack.data()?.usersCount ?? 0));
+    if (err instanceof Error && err.message === "PACK_UNAVAILABLE") {
+      return NextResponse.json(
+        { error: "This pack is not available to import." },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(
+      { error: "Could not add this pack right now. Please try again." },
+      { status: 500 }
+    );
+  }
 
-    tx.set(newSubjectRef, {
-      name: displayName,
-      examDate: null,
-      documentCount: 0,
-      sourceType: "linked",
-      packId,
-      packTitle: sanitizePlainText(String(pData.title ?? displayName), 120),
-      packLicense: sanitizePlainText(String(pData.license ?? "CC-BY-NC-SA-4.0"), 40),
-      packVersion: Number(pData.version ?? 1),
-      linkedAt: FieldValue.serverTimestamp(),
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+  if (alreadyImported) {
+    return NextResponse.json({
+      ok: true,
+      alreadyImported: true,
+      subjectId: linkedSubjectRef.id,
     });
-
-    tx.update(packRef, {
-      usersCount: curUsers + 1,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-  });
+  }
 
   logSecurityEvent({
     event: "pack_import",
@@ -108,7 +148,7 @@ export async function POST(
     {
       ok: true,
       alreadyImported: false,
-      subjectId: newSubjectRef.id,
+      subjectId: linkedSubjectRef.id,
     },
     { status: 201 }
   );

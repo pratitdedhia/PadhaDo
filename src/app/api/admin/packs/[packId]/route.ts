@@ -4,6 +4,7 @@ import {
   requireAdminContext,
 } from "@/lib/security/api-helpers";
 import { buildPublicPackMetadataDto } from "@/lib/library/allowlist";
+import { resolvePackContentRoot } from "@/lib/library/resolve-subject";
 
 export async function GET(
   request: NextRequest,
@@ -23,10 +24,8 @@ export async function GET(
   if ("errorResponse" in ctx) return ctx.errorResponse;
 
   const packRef = ctx.db.collection("publicPacks").doc(packId);
-  const [packSnap, topicsSnap, chunksSnap, reportsSnap, ownerSnap] = await Promise.all([
+  const [packSnap, reportsSnap, ownerSnap] = await Promise.all([
     packRef.get(),
-    packRef.collection("topics").limit(25).get(),
-    packRef.collection("chunks").limit(10).get(),
     packRef.collection("reports").limit(30).get(),
     packRef.collection("_internal").doc("ownership").get(),
   ]);
@@ -34,6 +33,12 @@ export async function GET(
   if (!packSnap.exists) {
     return NextResponse.json({ error: "Pack not found." }, { status: 404 });
   }
+
+  const contentRoot = resolvePackContentRoot(packRef, packSnap.data() || {});
+  const [topicsSnap, chunksSnap] = await Promise.all([
+    contentRoot.collection("topics").limit(25).get(),
+    contentRoot.collection("chunks").limit(10).get(),
+  ]);
 
   const ownerUid = ownerSnap.exists ? String(ownerSnap.data()?.ownerUid ?? "") : "";
   const blockSnap = ownerUid
