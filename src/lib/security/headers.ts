@@ -4,6 +4,10 @@ export function buildSecurityHeaders(options?: {
 }) {
   const isDev = options?.isDev ?? process.env.NODE_ENV !== "production";
   const nonce = options?.nonce || Buffer.from(crypto.randomUUID()).toString("base64");
+  const emulatorConnectSrc =
+    process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true"
+      ? " http://127.0.0.1:9099 http://127.0.0.1:8080 http://localhost:9099 http://localhost:8080"
+      : "";
 
   const csp = [
     "default-src 'self'",
@@ -11,7 +15,7 @@ export function buildSecurityHeaders(options?: {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://*.googleusercontent.com https://www.gstatic.com https://firebasestorage.googleapis.com",
     "font-src 'self' data:",
-    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseappcheck.googleapis.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net",
+    `connect-src 'self'${emulatorConnectSrc} https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseappcheck.googleapis.com https://accounts.google.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net`,
     "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com https://www.recaptcha.net",
     "worker-src 'self' blob:",
     "object-src 'none'",

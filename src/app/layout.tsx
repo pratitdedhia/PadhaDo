@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ui/ThemeProvider";
 import { AuthProvider } from "@/components/auth/AuthProvider";
+import { OfflineBanner } from "@/components/ui/OfflineBanner";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -48,7 +49,10 @@ export default async function RootLayout({
     >
       <body className="min-h-full bg-bg text-text flex flex-col overflow-x-hidden">
         <ThemeProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <OfflineBanner />
+            {children}
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import {
   checkDailyQuota,
   consumeDailyQuota,
-  DAILY_CAPS,
+  getEffectiveDailyCaps,
 } from "@/lib/security/rate-limit";
 import { sanitizeDisplayFilename } from "@/lib/security/sanitize";
 import { uploadDocumentHeaderSchema } from "@/lib/validation/schemas";
@@ -27,7 +28,7 @@ function serializeTimestamp(val: unknown): string {
   return new Date().toISOString();
 }
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "documents_read",
     maxPerIp: 120,
@@ -73,7 +74,7 @@ export async function GET(request: NextRequest) {
   });
 
   return NextResponse.json({ documents });
-}
+}, "/api/documents");
 
 /**
  * Header-only upload registration & content validation:
@@ -81,18 +82,15 @@ export async function GET(request: NextRequest) {
  * the first 16 KB header slice for server verification — allowing files up to 25 MB
  * to register safely within tight serverless body limits.
  */
-export async function POST(request: NextRequest) {
-  const ctx = await requireAuthenticatedContext(
-    request,
-    {
-      scope: "documents_upload",
-      maxPerIp: 30,
-      maxPerUser: 20,
-      windowSeconds: 60,
-    },
-    { requireVerifiedEmail: true }
-  );
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
+  const ctx = await requireAuthenticatedContext(request, {
+    scope: "documents_upload",
+    maxPerIp: 30,
+    maxPerUser: 20,
+    windowSeconds: 60,
+  });
   if ("errorResponse" in ctx) return ctx.errorResponse;
+  const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
 
   let body: unknown;
   try {
@@ -205,7 +203,7 @@ export async function POST(request: NextRequest) {
     ctx.user.uid,
     "uploadsCount",
     1,
-    DAILY_CAPS.uploadsCount
+    dailyCaps.uploadsCount
   );
   if (!quota.allowed) {
     return NextResponse.json(
@@ -267,7 +265,7 @@ export async function POST(request: NextRequest) {
       ctx.user.uid,
       "uploadsCount",
       1,
-      DAILY_CAPS.uploadsCount
+      dailyCaps.uploadsCount
     );
   } catch (err) {
     if (err instanceof Error && err.message === "FILE_LIMIT_EXCEEDED") {
@@ -303,4 +301,4 @@ export async function POST(request: NextRequest) {
     },
     { status: 201 }
   );
-}
+}, "/api/documents");

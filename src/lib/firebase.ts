@@ -1,6 +1,15 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import {
+  connectAuthEmulator,
+  getAuth,
+  GoogleAuthProvider,
+  type Auth,
+} from "firebase/auth";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  type Firestore,
+} from "firebase/firestore";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 import {
   getToken as getAppCheckToken,
@@ -23,6 +32,9 @@ function isRealValue(val: string): boolean {
 }
 
 export function isFirebaseClientConfigured(): boolean {
+  if (process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true") {
+    return true;
+  }
   return (
     isRealValue(firebaseConfig.apiKey) &&
     isRealValue(firebaseConfig.authDomain) &&
@@ -36,11 +48,23 @@ let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
 let cachedStorage: FirebaseStorage | null = null;
 let cachedAppCheck: AppCheck | null = null;
+let emulatorsConnected = false;
 
 function getFirebaseAppInstance(): FirebaseApp | null {
   if (!isFirebaseClientConfigured()) return null;
   if (!cachedApp) {
-    cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+    const useEmulators = process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true";
+    const resolvedConfig = useEmulators
+      ? {
+          apiKey: firebaseConfig.apiKey || "demo-emulator-api-key",
+          authDomain: firebaseConfig.authDomain || "localhost",
+          projectId: firebaseConfig.projectId || "padhado-ed5b3",
+          storageBucket: firebaseConfig.storageBucket || "padhado-ed5b3.appspot.com",
+          messagingSenderId: firebaseConfig.messagingSenderId || "000000000000",
+          appId: firebaseConfig.appId || "1:000000000000:web:emulator",
+        }
+      : firebaseConfig;
+    cachedApp = getApps().length > 0 ? getApp() : initializeApp(resolvedConfig);
   }
   return cachedApp;
 }
@@ -48,14 +72,35 @@ function getFirebaseAppInstance(): FirebaseApp | null {
 export function getFirebaseAuth(): Auth | null {
   const app = getFirebaseAppInstance();
   if (!app) return null;
-  if (!cachedAuth) cachedAuth = getAuth(app);
+  if (!cachedAuth) {
+    cachedAuth = getAuth(app);
+    if (
+      typeof window !== "undefined" &&
+      process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true" &&
+      !emulatorsConnected
+    ) {
+      connectAuthEmulator(cachedAuth, "http://127.0.0.1:9099", {
+        disableWarnings: true,
+      });
+    }
+  }
   return cachedAuth;
 }
 
 export function getFirebaseDb(): Firestore | null {
   const app = getFirebaseAppInstance();
   if (!app) return null;
-  if (!cachedDb) cachedDb = getFirestore(app);
+  if (!cachedDb) {
+    cachedDb = getFirestore(app);
+    if (
+      typeof window !== "undefined" &&
+      process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true" &&
+      !emulatorsConnected
+    ) {
+      connectFirestoreEmulator(cachedDb, "127.0.0.1", 8080);
+      emulatorsConnected = true;
+    }
+  }
   return cachedDb;
 }
 

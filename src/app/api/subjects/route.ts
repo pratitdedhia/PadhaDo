@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
+import { seedDemoSubjectForUser } from "@/lib/demo/sample-subject";
 import { createSubjectSchema } from "@/lib/validation/schemas";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 
@@ -12,7 +14,7 @@ function serializeTimestamp(val: unknown): string {
   return new Date().toISOString();
 }
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "subjects_read",
     maxPerIp: 120,
@@ -21,13 +23,20 @@ export async function GET(request: NextRequest) {
   });
   if ("errorResponse" in ctx) return ctx.errorResponse;
 
-  const snap = await ctx.db
-    .collection("users")
-    .doc(ctx.user.uid)
-    .collection("subjects")
-    .orderBy("createdAt", "desc")
-    .limit(50)
-    .get();
+  const userRef = ctx.db.collection("users").doc(ctx.user.uid);
+  const subjectsCol = userRef.collection("subjects");
+  let snap = await subjectsCol.orderBy("createdAt", "desc").limit(50).get();
+
+  if (snap.empty && typeof ctx.db.batch === "function") {
+    try {
+      const seeded = await seedDemoSubjectForUser(ctx.db, ctx.user.uid, false);
+      if (seeded.created) {
+        snap = await subjectsCol.orderBy("createdAt", "desc").limit(50).get();
+      }
+    } catch {
+      // Non-fatal if user doc/batch unavailable in stripped test mocks
+    }
+  }
 
   const linkedPackIds = Array.from(
     new Set(
@@ -70,14 +79,15 @@ export async function GET(request: NextRequest) {
       packId,
       packLicense: d.packLicense ? String(d.packLicense) : null,
       packStatus,
+      isDemo: Boolean(d.isDemo),
       createdAt: serializeTimestamp(d.createdAt),
     };
   });
 
   return NextResponse.json({ subjects });
-}
+}, "/api/subjects");
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "subjects_write",
     maxPerIp: 30,
@@ -140,4 +150,4 @@ export async function POST(request: NextRequest) {
     },
     { status: 201 }
   );
-}
+}, "/api/subjects");

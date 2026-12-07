@@ -17,7 +17,12 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import { getSiteLegalConfig } from "@/lib/site-config";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import type { PublicPackDto } from "@/lib/library/allowlist";
 import { REPORT_REASONS } from "@/lib/validation/library";
 
@@ -45,6 +50,7 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
   const [linkedSubjectId, setLinkedSubjectId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [importing, setImporting] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -77,17 +83,19 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
       setError(null);
       try {
         const res = await authedFetch(`/api/library/${packId}`);
-        const json = await res.json();
         if (!active) return;
         if (!res.ok) {
-          setError(json.error || "Could not load this study pack.");
+          setError(
+            await getResponseErrorMessage(res, "Could not load this study pack.")
+          );
           return;
         }
+        const json = await res.json();
         setPack(json.pack ?? null);
         setSampleTopics(json.sampleTopics ?? []);
         setLinkedSubjectId(json.linkedSubjectId ?? null);
-      } catch {
-        if (active) setError("Network error while loading this pack.");
+      } catch (err) {
+        if (active) setError(getCatchErrorMessage(err, "loading this study pack"));
       } finally {
         if (active) setLoading(false);
       }
@@ -96,7 +104,7 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
     return () => {
       active = false;
     };
-  }, [authLoading, authedFetch, configured, emailVerified, packId, router, user]);
+  }, [authLoading, authedFetch, configured, emailVerified, packId, router, user, reloadTick]);
 
   async function handleImport() {
     setImporting(true);
@@ -105,14 +113,16 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
       const res = await authedFetch(`/api/library/${packId}/import`, {
         method: "POST",
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not add this pack to your dashboard.");
+        setError(
+          await getResponseErrorMessage(res, "Could not add this pack to your dashboard.")
+        );
         return;
       }
+      const json = await res.json();
       router.push(`/subjects/${json.subjectId}`);
-    } catch {
-      setError("Network error while adding pack.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "adding this pack"));
     } finally {
       setImporting(false);
     }
@@ -129,16 +139,16 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: reportReason, note: reportNote }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not submit report.");
+        setError(await getResponseErrorMessage(res, "Could not submit report."));
         return;
       }
+      const json = await res.json();
       setInfoMsg(json.message || "Report submitted.");
       setReportOpen(false);
       setReportNote("");
-    } catch {
-      setError("Network error while submitting report.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "submitting report"));
     } finally {
       setSubmittingReport(false);
     }
@@ -161,16 +171,16 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
           ownershipStatement,
         }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not send copyright notice.");
+        setError(await getResponseErrorMessage(res, "Could not send copyright notice."));
         return;
       }
+      const json = await res.json();
       setInfoMsg(json.message || "Copyright takedown notice received.");
       setCopyrightOpen(false);
       setOwnershipStatement("");
-    } catch {
-      setError("Network error while sending notice.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "sending copyright notice"));
     } finally {
       setSubmittingCopyright(false);
     }
@@ -186,16 +196,15 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
       backLabel="Back to library"
     >
       <div className="space-y-4">
-        <VerifiedEmailBanner actionLabel="view and add shared packs" />
+        <VerifiedEmailBanner actionLabel="publishing and the Public Library" />
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setReloadTick((n) => n + 1);
+          }}
+        />
 
         {infoMsg && (
           <div

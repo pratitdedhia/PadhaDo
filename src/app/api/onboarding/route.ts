@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import { onboardingSchema } from "@/lib/validation/schemas";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "profile_read",
     maxPerIp: 120,
@@ -47,9 +48,9 @@ export async function GET(request: NextRequest) {
       streakCount: Number(data.streakCount ?? 0),
     },
   });
-}
+}, "/api/onboarding");
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = withApiErrorHandler(async function PATCH(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "onboarding",
     maxPerIp: 30,
@@ -93,4 +94,4 @@ export async function PATCH(request: NextRequest) {
     .set(updatePayload, { merge: true });
 
   return NextResponse.json({ ok: true });
-}
+}, "/api/onboarding");

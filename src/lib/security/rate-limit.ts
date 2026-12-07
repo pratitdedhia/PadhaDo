@@ -1,5 +1,13 @@
 import "server-only";
 import crypto from "node:crypto";
+import {
+  DAILY_CAPS,
+  UNVERIFIED_DAILY_CAPS,
+  getEffectiveDailyCaps,
+  type DailyQuotaKind,
+} from "@/lib/limits/study-limits";
+
+export { DAILY_CAPS, UNVERIFIED_DAILY_CAPS, getEffectiveDailyCaps, type DailyQuotaKind };
 import type { NextRequest } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase-admin";
@@ -152,16 +160,6 @@ export async function enforceRateLimit(
   return { allowed: true };
 }
 
-export const DAILY_CAPS = {
-  uploadsCount: 60,
-  ocrPages: 400,
-  embeddingCalls: 600,
-  lessonGenerations: 100,
-  publishesCount: 3,
-} as const;
-
-export type DailyQuotaKind = keyof typeof DAILY_CAPS;
-
 export interface UsageMeterItem {
   kind: DailyQuotaKind;
   label: string;
@@ -212,24 +210,27 @@ export async function getDailyUsage(
  * Formats usage counters into plain-language student meters with near-limit flags (>= 80%).
  */
 export function buildUsageMeters(
-  usage: Record<DailyQuotaKind, number>
+  usage: Record<DailyQuotaKind, number>,
+  caps: Record<DailyQuotaKind, number> = DAILY_CAPS
 ): UsageMeterItem[] {
-  return (Object.keys(DAILY_CAPS) as DailyQuotaKind[]).map((kind) => {
-    const limit = DAILY_CAPS[kind];
-    const used = Math.max(0, usage[kind] ?? 0);
-    const pct = Math.min(100, Math.round((used / limit) * 100));
-    const remaining = Math.max(0, limit - used);
-    return {
-      kind,
-      label: USAGE_LABELS[kind],
-      used,
-      limit,
-      pct,
-      remaining,
-      isNearLimit: used / limit >= 0.8 && used < limit,
-      isAtLimit: used >= limit,
-    };
-  });
+  return (Object.keys(caps) as DailyQuotaKind[])
+    .filter((kind) => caps[kind] > 0)
+    .map((kind) => {
+      const limit = caps[kind];
+      const used = Math.max(0, usage[kind] ?? 0);
+      const pct = Math.min(100, Math.round((used / limit) * 100));
+      const remaining = Math.max(0, limit - used);
+      return {
+        kind,
+        label: USAGE_LABELS[kind],
+        used,
+        limit,
+        pct,
+        remaining,
+        isNearLimit: used / limit >= 0.8 && used < limit,
+        isAtLimit: used >= limit,
+      };
+    });
 }
 
 /**

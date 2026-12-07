@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Check,
   GitMerge,
+  Info,
   Loader2,
   Pencil,
   Plus,
@@ -15,6 +16,11 @@ import {
   X,
 } from "lucide-react";
 import type { TopicNode } from "@/lib/analytics/filters";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 
 interface TopicTreeEditorProps {
   subjectId: string;
@@ -35,6 +41,7 @@ export function TopicTreeEditor({
 }: TopicTreeEditorProps) {
   const hasProcessedFiles = processedFileCount > 0;
   const [generating, setGenerating] = useState(false);
+  const [showFormulaTip, setShowFormulaTip] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -61,14 +68,15 @@ export function TopicTreeEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subjectId }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not generate topic outline.");
+        setError(
+          await getResponseErrorMessage(res, "Could not generate topic outline.")
+        );
         return;
       }
       await onRefresh();
-    } catch {
-      setError("Network error while building topic map.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "building topic map"));
     } finally {
       setGenerating(false);
     }
@@ -83,15 +91,14 @@ export function TopicTreeEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subjectId, ...payload }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not update topic.");
+        setError(await getResponseErrorMessage(res, "Could not update topic."));
         return false;
       }
       await onRefresh();
       return true;
-    } catch {
-      setError("Network error while updating topic.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "updating topic"));
       return false;
     } finally {
       setBusyId(null);
@@ -156,11 +163,37 @@ export function TopicTreeEditor({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface p-4">
-        <div>
-          <h2 className="text-sm font-semibold">Syllabus Topic Map</h2>
+        <div className="relative">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h2 className="text-sm font-semibold">Syllabus Topic Map</h2>
+            <button
+              type="button"
+              onClick={() => setShowFormulaTip((v) => !v)}
+              aria-expanded={showFormulaTip}
+              aria-label="How topic importance scores work"
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-border bg-bg px-2 text-[11px] font-medium text-text-muted hover:text-text"
+            >
+              <Info className="h-3.5 w-3.5 text-accent" />
+              <span>How scores work</span>
+            </button>
+          </div>
           <p className="text-xs text-text-muted">
             Rename, split, merge, or add topics anytime—you&apos;re never locked in.
           </p>
+          {showFormulaTip && (
+            <div
+              role="tooltip"
+              className="mt-2 rounded-xl border border-border bg-bg p-3 text-xs leading-relaxed text-text-muted"
+            >
+              <p className="font-semibold text-text">
+                Importance = how often it appears × marks × how recent
+              </p>
+              <p className="mt-1">
+                Example: A topic asked 2 times for 9 marks in 2025 scores ~16.6, while one
+                asked once in 2021 for 4 marks scores 2.4.
+              </p>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -212,14 +245,13 @@ export function TopicTreeEditor({
         </div>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
-        >
-          {error}
-        </div>
-      )}
+      <ActionErrorBanner
+        error={error}
+        onRetry={() => {
+          setError(null);
+          void onRefresh();
+        }}
+      />
 
       {addingParent && (
         <form

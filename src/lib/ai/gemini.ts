@@ -12,6 +12,12 @@ import {
 } from "@/lib/ai/provider";
 
 export function isGeminiConfigured(): boolean {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    process.env.PADHADO_E2E_MOCK_AI === "true"
+  ) {
+    return true;
+  }
   const key = process.env.GEMINI_API_KEY || "";
   return Boolean(key && !key.startsWith("your-"));
 }
@@ -157,6 +163,38 @@ export const geminiProvider: AIProvider = {
   },
 };
 
+const e2eMockAiProvider: AIProvider = {
+  async generateJSON<T>({ schema }: GenerateJSONParams<T>): Promise<T> {
+    return schema.parse({
+      units: [
+        {
+          title: "Unit 1",
+          chapters: [
+            {
+              title: "Core Concepts",
+              topics: [{ title: "Uploaded Notes Summary", estimatedMinutes: 3 }],
+            },
+          ],
+        },
+      ],
+    });
+  },
+  async embedText(texts: string[]): Promise<number[][]> {
+    return texts.map(() =>
+      Array.from({ length: EMBEDDING_DIMENSION }, (_, i) => (i === 0 ? 1 : 0))
+    );
+  },
+  async ocrImage(): Promise<string> {
+    return "Sample scanned study notes for testing.";
+  },
+};
+
 export function getAIProvider(): AIProvider {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    process.env.PADHADO_E2E_MOCK_AI === "true"
+  ) {
+    return e2eMockAiProvider;
+  }
   return geminiProvider;
 }

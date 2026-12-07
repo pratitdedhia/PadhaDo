@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import {
   checkDailyQuota,
   consumeDailyQuota,
-  DAILY_CAPS,
+  getEffectiveDailyCaps,
   refundDailyQuota,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
@@ -20,7 +21,7 @@ import {
   invalidateSubjectStudyCaches,
 } from "@/lib/analytics/recompute-server";
 
-export async function POST(
+export const POST = withApiErrorHandler(async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -29,17 +30,14 @@ export async function POST(
     return NextResponse.json({ error: "Document not found." }, { status: 404 });
   }
 
-  const ctx = await requireAuthenticatedContext(
-    request,
-    {
-      scope: "doc_process_batch",
-      maxPerIp: 60,
-      maxPerUser: 45,
-      windowSeconds: 60,
-    },
-    { requireVerifiedEmail: true }
-  );
+  const ctx = await requireAuthenticatedContext(request, {
+    scope: "doc_process_batch",
+    maxPerIp: 60,
+    maxPerUser: 45,
+    windowSeconds: 60,
+  });
   if ("errorResponse" in ctx) return ctx.errorResponse;
+  const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
 
   if (!isGeminiConfigured()) {
     return NextResponse.json(
@@ -132,13 +130,13 @@ export async function POST(
           ctx.user.uid,
           "ocrPages",
           1,
-          DAILY_CAPS.ocrPages
+          dailyCaps.ocrPages
         );
         if (!quota.allowed) {
           throw new Error("DAILY_OCR_LIMIT");
         }
         const ocrText = await ai.ocrImage(p.ocrImageBase64, p.ocrMimeType);
-        await consumeDailyQuota(ctx.user.uid, "ocrPages", 1, DAILY_CAPS.ocrPages);
+        await consumeDailyQuota(ctx.user.uid, "ocrPages", 1, dailyCaps.ocrPages);
         chargedOcrPages += 1;
         pageText = sanitizePlainText(ocrText, 40000);
       }
@@ -159,7 +157,7 @@ export async function POST(
         ctx.user.uid,
         "embeddingCalls",
         1,
-        DAILY_CAPS.embeddingCalls
+        dailyCaps.embeddingCalls
       );
       if (!quota.allowed) {
         throw new Error("DAILY_EMBEDDING_LIMIT");
@@ -169,7 +167,7 @@ export async function POST(
         ctx.user.uid,
         "embeddingCalls",
         1,
-        DAILY_CAPS.embeddingCalls
+        dailyCaps.embeddingCalls
       );
       chargedEmbeddingCalls += 1;
     }
@@ -291,4 +289,4 @@ export async function POST(
       { status: isQuotaError ? 429 : 500 }
     );
   }
-}
+}, "/api/documents/[id]/process-batch");

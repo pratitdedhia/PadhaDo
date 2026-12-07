@@ -43,7 +43,10 @@ Mobile-first PWA where students upload their college notes and past-year questio
    | `TRUSTED_PROXY_PLATFORM` | Server | `"vercel"` (default), `"cloudflare"`, or `"firebase"` for IP rate limits |
 
 3. **Firebase Console Setup (`padhado-ed5b3`)**:
-   - **Authentication → Sign-in method**: enable **Email/Password** and **Google**; add `localhost` and `127.0.0.1` to **Authorized domains**.
+   - **Authentication → Sign-in method & Password Policy**:
+     - Enable **Email/Password** and **Google**; add `localhost` and `127.0.0.1` to **Authorized domains**.
+     - *(Recommended)* In **Authentication → Settings → Password policy** (available on the free Spark plan in `Require` mode; Spark Auth caps at 3,000 DAU / 150 reset emails/day), enable minimum 8 characters + complexity rules. Note: PadhaDo's UI enforces common-password, sequence, and email-name checks on sign-up, password reset (`/auth/action`), and password change; Firebase Password Policy adds server-side length/complexity enforcement, whereas custom dictionary blocking on direct REST calls would require Identity Platform blocking functions (Blaze).
+     - *(Optional for custom password-reset UI)* In **Authentication → Templates → Customize action URL**, point to `https://<your-domain>/auth/action` so password reset links use PadhaDo's strength checker.
    - **Firestore Database (Required Indexes & Rules)**: create a Firestore database and deploy `firestore.rules` + `firestore.indexes.json` (**required** before vector search `findNearest` works):
      ```bash
      npx firebase-tools deploy --only firestore:rules,firestore:indexes --project padhado-ed5b3

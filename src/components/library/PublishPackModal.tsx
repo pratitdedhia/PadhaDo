@@ -11,6 +11,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import { LICENSE_OPTIONS } from "@/lib/validation/library";
 import type { PiiScanSummary } from "@/lib/library/pii-scan";
 
@@ -58,6 +63,7 @@ export function PublishPackModal({
   const [unpublishing, setUnpublishing] = useState(false);
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [previewTick, setPreviewTick] = useState(0);
 
   const [title, setTitle] = useState(`${subjectName} Complete Study Pack`);
   const [university, setUniversity] = useState("");
@@ -83,12 +89,14 @@ export function PublishPackModal({
         const res = await authedFetch(
           `/api/library/publish/preview?subjectId=${encodeURIComponent(subjectId)}`
         );
-        const json = await res.json();
         if (!active) return;
         if (!res.ok) {
-          setError(json.error || "Could not load publish preview.");
+          setError(
+            await getResponseErrorMessage(res, "Could not load publish preview.")
+          );
           return;
         }
+        const json = await res.json();
         const p: PreviewPayload = json.preview;
         setPreview(p);
         setRedactPii(false);
@@ -105,8 +113,8 @@ export function PublishPackModal({
             setLicense(p.existingPack.license as (typeof LICENSE_OPTIONS)[number]);
           }
         }
-      } catch {
-        if (active) setError("Network error while loading preview.");
+      } catch (err) {
+        if (active) setError(getCatchErrorMessage(err, "loading publish preview"));
       } finally {
         if (active) setLoading(false);
       }
@@ -115,7 +123,7 @@ export function PublishPackModal({
     return () => {
       active = false;
     };
-  }, [authedFetch, emailVerified, open, subjectId]);
+  }, [authedFetch, emailVerified, open, subjectId, previewTick]);
 
   if (!open) return null;
 
@@ -144,15 +152,15 @@ export function PublishPackModal({
           acceptTerms,
         }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not publish this subject.");
+        setError(await getResponseErrorMessage(res, "Could not publish this subject."));
         return;
       }
+      const json = await res.json();
       onPublished(json.pack?.id ?? null);
       onClose();
-    } catch {
-      setError("Network error while publishing.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "publishing this subject"));
     } finally {
       setSubmitting(false);
     }
@@ -170,15 +178,14 @@ export function PublishPackModal({
         `/api/library/${preview.existingPack.id}/unpublish`,
         { method: "POST" }
       );
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not unpublish pack.");
+        setError(await getResponseErrorMessage(res, "Could not unpublish pack."));
         return;
       }
       onPublished(null);
       onClose();
-    } catch {
-      setError("Network error while unpublishing.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "unpublishing pack"));
     } finally {
       setUnpublishing(false);
     }
@@ -211,7 +218,7 @@ export function PublishPackModal({
           </button>
         </div>
 
-        <VerifiedEmailBanner actionLabel="publish a pack to the library" />
+        <VerifiedEmailBanner actionLabel="publishing and the Public Library" />
 
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200 flex items-start gap-2.5">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
@@ -318,14 +325,13 @@ export function PublishPackModal({
           );
         })()}
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setPreviewTick((n) => n + 1);
+          }}
+        />
 
         <form onSubmit={handlePublish} className="space-y-3">
           <div>

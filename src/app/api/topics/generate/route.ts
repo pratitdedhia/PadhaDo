@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import {
   checkDailyQuota,
   consumeDailyQuota,
-  DAILY_CAPS,
+  getEffectiveDailyCaps,
   refundDailyQuota,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
@@ -15,7 +16,7 @@ import { aiTopicOutlineSchema } from "@/lib/validation/phase2-3";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "topics_generate",
     maxPerIp: 15,
@@ -68,11 +69,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
   const quota = await checkDailyQuota(
     ctx.user.uid,
     "lessonGenerations",
     1,
-    DAILY_CAPS.lessonGenerations
+    dailyCaps.lessonGenerations
   );
   if (!quota.allowed) {
     return NextResponse.json(
@@ -117,7 +119,7 @@ export async function POST(request: NextRequest) {
       ctx.user.uid,
       "lessonGenerations",
       1,
-      DAILY_CAPS.lessonGenerations
+      dailyCaps.lessonGenerations
     );
     chargedGeneration = true;
 
@@ -207,4 +209,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+}, "/api/topics/generate");

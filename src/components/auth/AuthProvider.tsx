@@ -28,6 +28,7 @@ interface AuthContextValue {
   emailVerified: boolean;
   isAdmin: boolean;
   getIdToken: () => Promise<string | null>;
+  refreshVerificationStatus: () => Promise<boolean>;
   authedFetch: (input: string, init?: RequestInit) => Promise<Response>;
   resendVerificationEmail: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -40,6 +41,7 @@ const AuthContext = createContext<AuthContextValue>({
   emailVerified: false,
   isAdmin: false,
   getIdToken: async () => null,
+  refreshVerificationStatus: async () => false,
   authedFetch: async () => new Response(null, { status: 401 }),
   resendVerificationEmail: async () => {},
   signOut: async () => {},
@@ -48,6 +50,7 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const configured = isFirebaseClientConfigured();
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(configured);
 
@@ -66,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (nextUser) => {
       setUser(nextUser);
+      setEmailVerified(Boolean(nextUser?.emailVerified));
       if (nextUser) {
         try {
           const tokenResult = await nextUser.getIdTokenResult();
@@ -81,6 +85,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => unsubscribe();
   }, [configured]);
+
+  const refreshVerificationStatus = useCallback(async (): Promise<boolean> => {
+    const firebaseAuth = getFirebaseAuth();
+    const current = firebaseAuth?.currentUser;
+    if (!current) return false;
+    try {
+      await current.reload();
+      const reloaded = firebaseAuth.currentUser ?? current;
+      const nowVerified = Boolean(reloaded.emailVerified);
+      if (nowVerified) {
+        await reloaded.getIdToken(true);
+        const tokenResult = await reloaded.getIdTokenResult().catch(() => null);
+        setIsAdmin(tokenResult?.claims?.admin === true);
+        setEmailVerified(true);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("padhado-usage-updated"));
+        }
+      } else {
+        setEmailVerified(false);
+      }
+      return nowVerified;
+    } catch {
+      return Boolean(current.emailVerified);
+    }
+  }, []);
+
+  // Auto-check email verification when tab regains focus and every few seconds while unverified
+  useEffect(() => {
+    if (!user || emailVerified) return;
+
+    const handleFocusOrVisibility = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      void refreshVerificationStatus();
+    };
+
+    window.addEventListener("focus", handleFocusOrVisibility);
+    document.addEventListener("visibilitychange", handleFocusOrVisibility);
+    const intervalId = window.setInterval(() => {
+      void refreshVerificationStatus();
+    }, 4000);
+
+    return () => {
+      window.removeEventListener("focus", handleFocusOrVisibility);
+      document.removeEventListener("visibilitychange", handleFocusOrVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [user, emailVerified, refreshVerificationStatus]);
 
   const getIdToken = useCallback(async () => {
     const firebaseAuth = getFirebaseAuth();
@@ -102,7 +158,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (appCheckToken) {
         headers.set("X-Firebase-AppCheck", appCheckToken);
       }
-      return fetch(input, { ...init, headers });
+      const timeoutSignal =
+        !init?.signal &&
+        typeof AbortSignal !== "undefined" &&
+        "timeout" in AbortSignal
+          ? AbortSignal.timeout(60_000)
+          : undefined;
+      return fetch(input, {
+        ...init,
+        headers,
+        signal: init?.signal ?? timeoutSignal,
+      });
     },
     [getIdToken]
   );
@@ -125,8 +191,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const emailVerified = Boolean(user?.emailVerified);
-
   return (
     <AuthContext.Provider
       value={{
@@ -136,6 +200,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         emailVerified,
         isAdmin,
         getIdToken,
+        refreshVerificationStatus,
         authedFetch,
         resendVerificationEmail,
         signOut,

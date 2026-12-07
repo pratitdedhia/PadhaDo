@@ -14,7 +14,9 @@ export type SecurityAuditEvent =
   | "pack_auto_hidden"
   | "pack_flagged_admin_review"
   | "copyright_report"
-  | "admin_action";
+  | "admin_action"
+  | "auth_sessions_revoked"
+  | "account_delete";
 
 function hashIdentifier(value: string | null | undefined): string | null {
   if (!value) return null;

@@ -14,10 +14,14 @@ import {
   X,
 } from "lucide-react";
 import { OnboardingFlow } from "@/components/auth/OnboardingFlow";
-import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import { AppShell } from "@/components/navigation/AppShell";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 
 export interface SubjectItem {
   id: string;
@@ -28,6 +32,7 @@ export interface SubjectItem {
   packId?: string | null;
   packLicense?: string | null;
   packStatus?: "active" | "removed" | null;
+  isDemo?: boolean;
   createdAt: string;
 }
 
@@ -41,7 +46,9 @@ export function SubjectsHomeClient() {
   const [name, setName] = useState("");
   const [examDate, setExamDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [seedingDemo, setSeedingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!configured) {
@@ -72,12 +79,14 @@ export function SubjectsHomeClient() {
         if (subjectsRes.ok) {
           const sJson = await subjectsRes.json();
           setSubjects(sJson.subjects ?? []);
+          setError(null);
         } else {
-          const errJson = await subjectsRes.json().catch(() => ({}));
-          setError(errJson.error || "Could not load your subjects.");
+          setError(await getResponseErrorMessage(subjectsRes, "Could not load your subjects."));
         }
-      } catch {
-        if (!cancelled) setError("Could not connect right now. Please try again.");
+      } catch (err) {
+        if (!cancelled) {
+          setError(getCatchErrorMessage(err, "loading your subjects"));
+        }
       } finally {
         if (!cancelled) setDataLoading(false);
       }
@@ -87,7 +96,7 @@ export function SubjectsHomeClient() {
     return () => {
       cancelled = true;
     };
-  }, [configured, authLoading, user, authedFetch, router]);
+  }, [configured, authLoading, user, authedFetch, router, reloadTick]);
 
   if (authLoading || dataLoading || !user) {
     return <PageSkeleton />;
@@ -119,20 +128,20 @@ export function SubjectsHomeClient() {
         }),
       });
 
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not create subject.");
+        setError(await getResponseErrorMessage(res, "Could not create subject."));
         return;
       }
 
+      const json = await res.json();
       const created: SubjectItem = json.subject;
       setSubjects((prev) => [created, ...prev]);
       setName("");
       setExamDate("");
       setSheetOpen(false);
       router.push(`/subjects/${created.id}/upload`);
-    } catch {
-      setError("Network error. Please try again.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "creating your subject"));
     } finally {
       setSubmitting(false);
     }
@@ -150,11 +159,34 @@ export function SubjectsHomeClient() {
       const res = await authedFetch(`/api/subjects/${id}`, { method: "DELETE" });
       if (!res.ok) {
         setSubjects(previous);
-        setError("Could not delete subject.");
+        setError(await getResponseErrorMessage(res, "Could not delete subject."));
       }
-    } catch {
+    } catch (err) {
       setSubjects(previous);
-      setError("Could not delete subject.");
+      setError(getCatchErrorMessage(err, "deleting subject"));
+    }
+  }
+
+  async function handleTryDemo() {
+    setSeedingDemo(true);
+    setError(null);
+    try {
+      const res = await authedFetch("/api/subjects/demo", { method: "POST" });
+      if (!res.ok) {
+        setError(await getResponseErrorMessage(res, "Could not load sample subject."));
+        return;
+      }
+      const json = await res.json();
+      if (json.subject) {
+        setSubjects((prev) => [
+          json.subject,
+          ...prev.filter((s) => s.id !== json.subject.id),
+        ]);
+      }
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "loading sample subject"));
+    } finally {
+      setSeedingDemo(false);
     }
   }
 
@@ -163,18 +195,14 @@ export function SubjectsHomeClient() {
       title="Your Subjects"
       subtitle={user.displayName || user.email || "Personal study space"}
     >
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
-        >
-          {error}
-        </div>
-      )}
-
-      <div className="mb-3">
-        <VerifiedEmailBanner actionLabel="upload files, publish, or use the Public Library" />
-      </div>
+      <ActionErrorBanner
+        error={error}
+        onRetry={() => {
+          setError(null);
+          setReloadTick((n) => n + 1);
+        }}
+        className="mb-4"
+      />
 
       <div className="mb-4 flex items-center justify-between gap-2">
         <p className="text-sm text-text-muted">
@@ -209,14 +237,24 @@ export function SubjectsHomeClient() {
             Create your first subject (like DBMS or Operating Systems) and upload your
             notes and past-year papers.
           </p>
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            className="mt-5 inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg"
-          >
-            <Plus className="h-5 w-5" />
-            Create first subject
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSheetOpen(true)}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-fg"
+            >
+              <Plus className="h-5 w-5" />
+              Create first subject
+            </button>
+            <button
+              type="button"
+              disabled={seedingDemo}
+              onClick={handleTryDemo}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-border bg-surface-elevated px-4 py-3 text-sm font-semibold text-text hover:border-accent/60 disabled:opacity-60"
+            >
+              {seedingDemo ? "Loading demo..." : "Try sample demo subject"}
+            </button>
+          </div>
         </div>
       ) : (
         <ul className="space-y-3" aria-label="Subjects list">
@@ -232,6 +270,11 @@ export function SubjectsHomeClient() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-base font-semibold">{subject.name}</p>
+                    {subject.isDemo && (
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
+                        Demo data
+                      </span>
+                    )}
                     {subject.sourceType === "linked" && (
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -340,7 +383,7 @@ export function SubjectsHomeClient() {
                 disabled={submitting}
                 className="flex min-h-[50px] w-full items-center justify-center rounded-2xl bg-accent px-5 text-base font-semibold text-accent-fg disabled:opacity-60"
               >
-                {submitting ? "Creating..." : "Create & Upload Files"}
+                {submitting ? "Creating..." : "Create subject"}
               </button>
             </form>
           </div>

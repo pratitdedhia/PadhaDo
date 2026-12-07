@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import { progressMutationSchema } from "@/lib/validation/phase4-5";
 import { advanceLeitnerBox } from "@/lib/analytics/leitner";
 import { touchDailyStreak } from "@/lib/analytics/streak-server";
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = withApiErrorHandler(async function PATCH(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "learn_progress",
     maxPerIp: 120,
@@ -97,4 +98,4 @@ export async function PATCH(request: NextRequest) {
       masteryPct: updated.masteryPct,
     },
   });
-}
+}, "/api/learn/progress");

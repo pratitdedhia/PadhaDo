@@ -63,5 +63,11 @@ export const quizAttemptSchema = z.object({
 });
 
 export const deleteAccountSchema = z.object({
-  confirmation: z.literal("DELETE MY ACCOUNT"),
+  confirmation: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val.toUpperCase() === "DELETE MY ACCOUNT",
+      'Type "DELETE MY ACCOUNT" to confirm permanent deletion.'
+    ),
 });

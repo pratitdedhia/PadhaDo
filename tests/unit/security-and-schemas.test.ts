@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildSecurityHeaders } from "@/lib/security/headers";
-import { enforceRateLimit, type RateLimitStore } from "@/lib/security/rate-limit";
+import {
+  buildUsageMeters,
+  DAILY_CAPS,
+  enforceRateLimit,
+  getEffectiveDailyCaps,
+  UNVERIFIED_DAILY_CAPS,
+  type RateLimitStore,
+} from "@/lib/security/rate-limit";
+import { evaluatePasswordStrength } from "@/lib/validation/password";
 import { sanitizeDisplayFilename, sanitizePlainText } from "@/lib/security/sanitize";
 import {
   createSubjectSchema,
@@ -105,5 +113,65 @@ describe("Zod validation schemas", () => {
   it("validates subject names", () => {
     expect(createSubjectSchema.safeParse({ name: "   " }).success).toBe(false);
     expect(createSubjectSchema.safeParse({ name: "DBMS" }).success).toBe(true);
+  });
+
+  it("halves daily study quotas for unverified users and excludes zero-limit publishing meter", () => {
+    const unverifiedCaps = getEffectiveDailyCaps(false);
+    const verifiedCaps = getEffectiveDailyCaps(true);
+
+    expect(unverifiedCaps).toEqual(UNVERIFIED_DAILY_CAPS);
+    expect(verifiedCaps).toEqual(DAILY_CAPS);
+    expect(unverifiedCaps.uploadsCount).toBe(DAILY_CAPS.uploadsCount / 2);
+    expect(unverifiedCaps.ocrPages).toBe(DAILY_CAPS.ocrPages / 2);
+    expect(unverifiedCaps.embeddingCalls).toBe(DAILY_CAPS.embeddingCalls / 2);
+    expect(unverifiedCaps.lessonGenerations).toBe(DAILY_CAPS.lessonGenerations / 2);
+    expect(unverifiedCaps.publishesCount).toBe(0);
+
+    const unverifiedMeters = buildUsageMeters(
+      {
+        uploadsCount: 15,
+        ocrPages: 100,
+        embeddingCalls: 0,
+        lessonGenerations: 0,
+        publishesCount: 0,
+      },
+      unverifiedCaps
+    );
+    expect(unverifiedMeters.map((m) => m.kind)).not.toContain("publishesCount");
+    expect(unverifiedMeters.find((m) => m.kind === "uploadsCount")?.limit).toBe(30);
+
+    const verifiedMeters = buildUsageMeters(
+      {
+        uploadsCount: 15,
+        ocrPages: 100,
+        embeddingCalls: 0,
+        lessonGenerations: 0,
+        publishesCount: 1,
+      },
+      verifiedCaps
+    );
+    expect(verifiedMeters.map((m) => m.kind)).toContain("publishesCount");
+    expect(verifiedMeters.find((m) => m.kind === "uploadsCount")?.limit).toBe(60);
+  });
+
+  it("rejects common passwords, sequences, repeats, short passwords, and email parts", () => {
+    for (const weak of [
+      "1234567",
+      "12345678",
+      "password",
+      "qwerty123",
+      "iloveyou",
+      "aaaaaaaa",
+      "abcdefgh",
+      "pratit2026!",
+    ]) {
+      const res = evaluatePasswordStrength(weak, "pratit@college.edu");
+      expect(res.valid, `Expected "${weak}" to be rejected`).toBe(false);
+      expect(res.reasons.length).toBeGreaterThan(0);
+    }
+
+    const strong = evaluatePasswordStrength("StudyVault!942", "pratit@college.edu");
+    expect(strong.valid).toBe(true);
+    expect(strong.score).toBeGreaterThanOrEqual(3);
   });
 });

@@ -8,6 +8,11 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import type { PublicPackDto } from "@/lib/library/allowlist";
 
 export function LibraryBrowserClient() {
@@ -46,16 +51,18 @@ export function LibraryBrowserClient() {
         if (cursor) sp.set("cursor", cursor);
 
         const res = await authedFetch(`/api/library?${sp.toString()}`);
-        const json = await res.json();
         if (!res.ok) {
-          setError(json.error || "Could not load the Public Library.");
+          setError(
+            await getResponseErrorMessage(res, "Could not load the Public Library.")
+          );
           return;
         }
+        const json = await res.json();
         const incoming: PublicPackDto[] = json.packs ?? [];
         setPacks((prev) => (cursor ? [...prev, ...incoming] : incoming));
         setNextCursor(json.nextCursor ?? null);
-      } catch {
-        setError("Network error while loading the Public Library.");
+      } catch (err) {
+        setError(getCatchErrorMessage(err, "loading the Public Library"));
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -101,7 +108,7 @@ export function LibraryBrowserClient() {
       backLabel="Back to subjects"
     >
       <div className="space-y-4">
-        <VerifiedEmailBanner actionLabel="browse and add shared packs" />
+        <VerifiedEmailBanner actionLabel="publishing and the Public Library" />
 
         <form
           onSubmit={(e) => {
@@ -163,14 +170,7 @@ export function LibraryBrowserClient() {
           </div>
         </form>
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner error={error} onRetry={() => void fetchPacks(null)} />
 
         {loading ? (
           <div className="flex items-center justify-center py-8 text-xs text-text-muted">

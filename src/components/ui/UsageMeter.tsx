@@ -23,6 +23,7 @@ interface MeterItem {
 export function UsageMeter({ compact = false }: { compact?: boolean }) {
   const { authedFetch, user } = useAuth();
   const [meters, setMeters] = useState<MeterItem[]>([]);
+  const [isVerified, setIsVerified] = useState<boolean>(true);
 
   const loadUsage = useCallback(async () => {
     if (!user) return;
@@ -32,6 +33,9 @@ export function UsageMeter({ compact = false }: { compact?: boolean }) {
       const data = await res.json();
       if (Array.isArray(data.meters)) {
         setMeters(data.meters);
+      }
+      if (typeof data.isVerified === "boolean") {
+        setIsVerified(data.isVerified);
       }
     } catch {
       // Non-blocking UI helper; keep silent on transient network failures
@@ -48,6 +52,9 @@ export function UsageMeter({ compact = false }: { compact?: boolean }) {
         const data = await res.json();
         if (active && Array.isArray(data.meters)) {
           setMeters(data.meters);
+        }
+        if (active && typeof data.isVerified === "boolean") {
+          setIsVerified(data.isVerified);
         }
       } catch {
         // Ignore transient network failures
@@ -80,7 +87,9 @@ export function UsageMeter({ compact = false }: { compact?: boolean }) {
           <Gauge className="h-3.5 w-3.5 text-accent" />
           <span>Today&apos;s allowance</span>
         </div>
-        <span className="text-[11px] text-text-muted">Resets daily</span>
+        <span className="text-[11px] text-text-muted">
+          {isVerified ? "Resets daily" : "Starter allowance • Verify email to double"}
+        </span>
       </div>
 
       {(atLimit.length > 0 || nearLimit.length > 0) && (

@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import { quizAttemptSchema } from "@/lib/validation/phase4-5";
 import { advanceLeitnerBox } from "@/lib/analytics/leitner";
 import { touchDailyStreak } from "@/lib/analytics/streak-server";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "quiz_attempt",
     maxPerIp: 40,
@@ -119,4 +120,4 @@ export async function POST(request: NextRequest) {
     streakCount,
     results,
   });
-}
+}, "/api/quizzes/attempt");

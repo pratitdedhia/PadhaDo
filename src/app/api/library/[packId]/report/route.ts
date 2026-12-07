@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { getAdminAuth } from "@/lib/firebase-admin";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -14,7 +15,7 @@ import {
 } from "@/lib/library/moderation";
 import { reportPackSchema } from "@/lib/validation/library";
 
-export async function POST(
+export const POST = withApiErrorHandler(async function POST(
   request: NextRequest,
   context: { params: Promise<{ packId: string }> }
 ) {
@@ -187,4 +188,4 @@ export async function POST(
     },
     { status: 201 }
   );
-}
+}, "/api/library/[packId]/report");

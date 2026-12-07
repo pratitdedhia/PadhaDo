@@ -2,6 +2,11 @@
 
 import { useState } from "react";
 import { CheckCircle2, Loader2, Sparkles, XCircle } from "lucide-react";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 
 export interface QuizQuestionView {
   topicId: string;
@@ -55,15 +60,15 @@ export function QuizCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subjectId, quizId: quiz.id, answers }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not grade quiz.");
+        setError(await getResponseErrorMessage(res, "Could not grade quiz."));
         return;
       }
+      const json = await res.json();
       setResults(json.results || []);
       setScore({ score: json.score, total: json.total });
-    } catch {
-      setError("Network error while submitting quiz.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "submitting quiz"));
     } finally {
       setSubmitting(false);
     }
@@ -84,14 +89,11 @@ export function QuizCard({
           )}
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner
+          error={error}
+          onRetry={handleSubmit}
+          retryLabel="Retry"
+        />
 
         <div className="space-y-4">
           {quiz.questions.map((q, qIdx) => {

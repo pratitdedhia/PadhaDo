@@ -13,8 +13,25 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import { AppShell } from "@/components/navigation/AppShell";
+import { ProfileSection } from "@/components/settings/ProfileSection";
+import {
+  DAILY_CAPS,
+  MAX_FILES_PER_SUBJECT,
+  MAX_FILE_SIZE_MB,
+  UNVERIFIED_DAILY_CAPS,
+} from "@/lib/limits/study-limits";
 import { clearAllSavedLessonsOffline } from "@/lib/offline/saved-lessons";
+import {
+  mapAccountControlError,
+  reauthenticateCurrentUser,
+  userHasPasswordProvider,
+} from "@/lib/client/account-controls";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 
 interface SubjectEntry {
   id: string;
@@ -28,7 +45,10 @@ export default function SettingsPage() {
   const [subjects, setSubjects] = useState<SubjectEntry[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteProgressLabel, setDeleteProgressLabel] = useState<string | null>(null);
+  const [deleteSuccessMsg, setDeleteSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -63,7 +83,9 @@ export default function SettingsPage() {
     try {
       const res = await authedFetch("/api/account/export");
       if (!res.ok) {
-        setError("Could not export your data right now.");
+        setError(
+          await getResponseErrorMessage(res, "Could not export your data right now.")
+        );
         return;
       }
       const blob = await res.blob();
@@ -75,8 +97,8 @@ export default function SettingsPage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-    } catch {
-      setError("Network error while exporting your data.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "exporting your data"));
     } finally {
       setDownloading(false);
     }
@@ -88,40 +110,67 @@ export default function SettingsPage() {
     }
     const prev = subjects;
     setSubjects((s) => s.filter((item) => item.id !== id));
-    const res = await authedFetch(`/api/subjects/${id}`, { method: "DELETE" });
-    if (!res.ok) {
+    try {
+      const res = await authedFetch(`/api/subjects/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        setSubjects(prev);
+        setError(await getResponseErrorMessage(res, `Could not delete "${name}".`));
+      }
+    } catch (err) {
       setSubjects(prev);
-      setError(`Could not delete "${name}".`);
+      setError(getCatchErrorMessage(err, `deleting "${name}"`));
     }
   }
 
   async function handleDeleteAccount(e: React.FormEvent) {
     e.preventDefault();
-    if (deleteConfirm.trim() !== "DELETE MY ACCOUNT") {
-      setError('Type "DELETE MY ACCOUNT" exactly to confirm.');
+    if (!user) return;
+    if (deleteConfirm.trim().toUpperCase() !== "DELETE MY ACCOUNT") {
+      setError('Type "DELETE MY ACCOUNT" to confirm.');
       return;
     }
 
     setDeletingAccount(true);
     setError(null);
+    setDeleteSuccessMsg(null);
     try {
+      setDeleteProgressLabel("Step 1 of 3: Confirming your identity...");
+      try {
+        await reauthenticateCurrentUser(user, deletePassword || undefined);
+        await user.getIdToken(true);
+      } catch (authErr) {
+        setError(mapAccountControlError(authErr));
+        setDeletingAccount(false);
+        setDeleteProgressLabel(null);
+        return;
+      }
+
+      setDeleteProgressLabel(
+        "Step 2 of 3: Removing subjects, shared packs, and your login..."
+      );
       const res = await authedFetch("/api/account", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }),
+        body: JSON.stringify({ confirmation: deleteConfirm.trim() }),
       });
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        setError(j.error || "Could not delete account.");
+        setError(await getResponseErrorMessage(res, "Could not delete account."));
         setDeletingAccount(false);
+        setDeleteProgressLabel(null);
         return;
       }
+
+      setDeleteProgressLabel("Step 3 of 3: Clearing offline saved lessons...");
       await clearAllSavedLessonsOffline();
+      setDeleteSuccessMsg(
+        "Your account and all study data have been permanently deleted."
+      );
       await signOut();
       router.replace("/");
-    } catch {
-      setError("Network error while deleting account.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "deleting your account"));
       setDeletingAccount(false);
+      setDeleteProgressLabel(null);
     }
   }
 
@@ -133,14 +182,13 @@ export default function SettingsPage() {
       backLabel="Back to subjects"
     >
       <div className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner
+          error={error}
+          onRetry={() => setError(null)}
+          retryLabel="Dismiss"
+        />
+
+        <ProfileSection />
 
         <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
           <div>
@@ -223,16 +271,92 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-rose-500/40 bg-rose-500/5 p-5 space-y-3">
+        <section
+          id="storage-limits-section"
+          className="rounded-2xl border border-border bg-surface p-5 space-y-2.5"
+        >
+          <h2 className="text-base font-semibold">Storage &amp; limits</h2>
+          <p className="text-sm leading-relaxed text-text-muted">
+            Your original PDFs, Word documents, slides, and photos are never stored on our
+            servers — only the extracted text from those pages is saved privately to power
+            your topic maps, lessons, and quizzes.
+          </p>
+          <ul className="space-y-1 text-xs text-text-muted pl-4 list-disc">
+            <li>
+              Up to <span className="font-semibold text-text">{MAX_FILES_PER_SUBJECT} files</span>{" "}
+              per subject, up to{" "}
+              <span className="font-semibold text-text">{MAX_FILE_SIZE_MB} MB</span> per file.
+            </li>
+            <li>
+              Daily verified allowance: up to{" "}
+              <span className="font-semibold text-text">{DAILY_CAPS.uploadsCount} uploads</span>,{" "}
+              <span className="font-semibold text-text">{DAILY_CAPS.ocrPages} scanned pages</span>, and{" "}
+              <span className="font-semibold text-text">{DAILY_CAPS.lessonGenerations} AI lessons/quizzes</span>{" "}
+              (starter unverified accounts get half: {UNVERIFIED_DAILY_CAPS.uploadsCount} uploads,{" "}
+              {UNVERIFIED_DAILY_CAPS.ocrPages} pages, {UNVERIFIED_DAILY_CAPS.lessonGenerations} lessons).
+            </li>
+            <li>
+              When free limits are reached, PadhaDo shows a friendly notice with tomorrow&apos;s
+              reset note instead of failing unexpectedly, and everything you already created
+              stays available to study.
+            </li>
+          </ul>
+        </section>
+
+        <section
+          id="delete-account-section"
+          className="rounded-2xl border border-rose-500/40 bg-rose-500/5 p-5 space-y-3"
+        >
           <h2 className="text-base font-semibold text-rose-700 dark:text-rose-300">
-            Delete account permanently
+            Delete my account
           </h2>
           <p className="text-xs leading-relaxed text-text-muted">
-            This permanently erases your account, all subjects, uploaded notes, PYQs,
-            lessons, quizzes, and streaks. This cannot be undone.
+            What will be permanently erased: your login, all personal subjects, uploaded notes,
+            past-year question papers, topic maps, lessons, quizzes, streaks, and any study
+            packs you published to the Public Library (and your links to shared packs are
+            removed). This cannot be undone.
           </p>
+
+          {deleteSuccessMsg && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200"
+            >
+              {deleteSuccessMsg}
+            </div>
+          )}
+
+          {deleteProgressLabel && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-bg px-3.5 py-2.5 text-xs text-text"
+            >
+              <Loader2 className="h-4 w-4 animate-spin text-rose-500" />
+              <span>{deleteProgressLabel}</span>
+            </div>
+          )}
+
           <form onSubmit={handleDeleteAccount} className="space-y-3">
+            {userHasPasswordProvider(user) ? (
+              <input
+                aria-label="Current password to delete account"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="Enter your current password to confirm"
+                className="min-h-[46px] w-full rounded-xl border border-rose-500/40 bg-bg px-3.5 text-sm text-text placeholder:text-text-muted focus:outline-none"
+              />
+            ) : (
+              <p className="text-[11px] text-text-muted">
+                You&apos;ll be asked to confirm briefly with Google before deletion starts.
+              </p>
+            )}
+
             <input
+              aria-label="Confirmation phrase to delete account"
               type="text"
               value={deleteConfirm}
               onChange={(e) => setDeleteConfirm(e.target.value)}
@@ -241,7 +365,11 @@ export default function SettingsPage() {
             />
             <button
               type="submit"
-              disabled={deletingAccount || deleteConfirm.trim() !== "DELETE MY ACCOUNT"}
+              disabled={
+                deletingAccount ||
+                deleteConfirm.trim().toUpperCase() !== "DELETE MY ACCOUNT" ||
+                (userHasPasswordProvider(user) && !deletePassword)
+              }
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-sm font-semibold text-white disabled:opacity-40"
             >
               {deletingAccount ? (

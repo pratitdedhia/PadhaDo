@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAdminContext,
@@ -6,7 +7,7 @@ import {
 import { buildPublicPackMetadataDto } from "@/lib/library/allowlist";
 import { resolvePackContentRoot } from "@/lib/library/resolve-subject";
 
-export async function GET(
+export const GET = withApiErrorHandler(async function GET(
   request: NextRequest,
   context: { params: Promise<{ packId: string }> }
 ) {
@@ -61,4 +62,4 @@ export async function GET(
       note: r.data().note ? String(r.data().note) : null,
     })),
   });
-}
+}, "/api/admin/packs/[packId]");

@@ -79,6 +79,7 @@ vi.mock("@/lib/firebase-admin", () => {
     getAdminDb: () => fakeDb,
     getAdminAuth: () => ({
       deleteUser: async () => undefined,
+      revokeRefreshTokens: async () => undefined,
       getUser: async () => ({
         metadata: {
           creationTime: new Date(Date.now() - 30 * 86_400_000).toISOString(),
@@ -94,6 +95,7 @@ vi.mock("@/lib/firebase-admin", () => {
         name: "Student",
         emailVerified: Boolean(authState.currentToken.email_verified),
         isAdmin: authState.currentToken.admin === true,
+        authTime: Math.floor(Date.now() / 1000),
       };
     }),
     verifyAppCheckRequest: vi.fn(async () =>
@@ -104,15 +106,27 @@ vi.mock("@/lib/firebase-admin", () => {
   };
 });
 
-vi.mock("@/lib/security/rate-limit", () => ({
-  DAILY_CAPS: {
+vi.mock("@/lib/security/rate-limit", () => {
+  const DAILY_CAPS = {
     uploadsCount: 60,
     ocrPages: 400,
     embeddingCalls: 600,
     lessonGenerations: 100,
     publishesCount: 3,
-  },
-  extractClientIp: (req: Pick<NextRequest, "headers">) => {
+  };
+  const UNVERIFIED_DAILY_CAPS = {
+    uploadsCount: 30,
+    ocrPages: 200,
+    embeddingCalls: 300,
+    lessonGenerations: 50,
+    publishesCount: 0,
+  };
+  return {
+    DAILY_CAPS,
+    UNVERIFIED_DAILY_CAPS,
+    getEffectiveDailyCaps: (emailVerified: boolean) =>
+      emailVerified ? DAILY_CAPS : UNVERIFIED_DAILY_CAPS,
+    extractClientIp: (req: Pick<NextRequest, "headers">) => {
     const vercel = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
     return vercel || "untrusted-unknown";
   },
@@ -129,7 +143,8 @@ vi.mock("@/lib/security/rate-limit", () => ({
   checkDailyQuota: vi.fn(async () => ({ allowed: true, used: 0, limit: 100 })),
   consumeDailyQuota: vi.fn(async () => ({ allowed: true, used: 1 })),
   refundDailyQuota: vi.fn(async () => 0),
-}));
+  };
+});
 
 vi.mock("@/lib/ai/gemini", () => ({
   isGeminiConfigured: () => true,
@@ -143,6 +158,7 @@ vi.mock("@/lib/ai/gemini", () => ({
 // Import every route handler
 import { DELETE as accountDelete } from "@/app/api/account/route";
 import { GET as accountExportGet } from "@/app/api/account/export/route";
+import { POST as accountRevokePost } from "@/app/api/account/revoke/route";
 import { GET as adminReportsGet } from "@/app/api/admin/reports/route";
 import { GET as adminPackGet } from "@/app/api/admin/packs/[packId]/route";
 import { POST as adminPackActionPost } from "@/app/api/admin/packs/[packId]/action/route";
@@ -169,6 +185,7 @@ import { PATCH as questionPatch } from "@/app/api/questions/[id]/route";
 import { POST as quizAttemptPost } from "@/app/api/quizzes/attempt/route";
 import { POST as quizGeneratePost } from "@/app/api/quizzes/generate/route";
 import { GET as subjectsGet, POST as subjectsPost } from "@/app/api/subjects/route";
+import { POST as subjectsDemoPost } from "@/app/api/subjects/demo/route";
 import {
   GET as subjectGet,
   PATCH as subjectPatch,
@@ -210,6 +227,15 @@ const AUTH_ROUTES: RouteCase[] = [
       subjectsPost(
         makeReq("http://localhost/api/subjects?uid=userA", "POST", a, {
           name: "OS",
+          uid: "userA",
+        })
+      ),
+  },
+  {
+    name: "POST /api/subjects/demo",
+    call: (a) =>
+      subjectsDemoPost(
+        makeReq("http://localhost/api/subjects/demo?uid=userA", "POST", a, {
           uid: "userA",
         })
       ),
@@ -534,6 +560,15 @@ const AUTH_ROUTES: RouteCase[] = [
       ),
   },
   {
+    name: "POST /api/account/revoke",
+    call: (a) =>
+      accountRevokePost(
+        makeReq("http://localhost/api/account/revoke?uid=userA", "POST", a, {
+          uid: "userA",
+        })
+      ),
+  },
+  {
     name: "GET /api/admin/reports",
     call: (a) =>
       adminReportsGet(
@@ -603,7 +638,7 @@ describe("API authentication, IDOR isolation, email verification, App Check, & a
     }
   });
 
-  it("enforces email verification on upload, publish, library, and import routes", async () => {
+  it("allows unverified users to create subjects and upload notes while blocking Public Library actions with 403", async () => {
     authState.currentToken = {
       uid: "userUnverified",
       email_verified: false,
@@ -611,8 +646,22 @@ describe("API authentication, IDOR isolation, email verification, App Check, & a
     };
 
     for (const routeName of [
+      "GET /api/subjects",
+      "POST /api/subjects",
       "POST /api/documents",
       "POST /api/documents/[id]/process-batch",
+      "POST /api/topics/generate",
+      "POST /api/pyqs/analyze",
+      "POST /api/learn/lesson",
+      "POST /api/quizzes/generate",
+    ]) {
+      const target = AUTH_ROUTES.find((r) => r.name === routeName);
+      expect(target, `${routeName} not in AUTH_ROUTES`).toBeDefined();
+      const res = await target!.call(true);
+      expect(res!.status, `${routeName} must NOT return 403 for unverified user`).not.toBe(403);
+    }
+
+    for (const routeName of [
       "GET /api/library",
       "GET /api/library/[packId]",
       "POST /api/library/publish",
@@ -624,6 +673,15 @@ describe("API authentication, IDOR isolation, email verification, App Check, & a
       const res = await target!.call(true);
       expect(res!.status, `${routeName} must return 403 when email is unverified`).toBe(403);
     }
+
+    // Verify full access once email_verified becomes true
+    authState.currentToken = {
+      uid: "userVerified",
+      email_verified: true,
+      admin: false,
+    };
+    const libRes = await AUTH_ROUTES.find((r) => r.name === "GET /api/library")!.call(true);
+    expect(libRes!.status).toBe(200);
   });
 
   it("rejects failed App Check verification with 401", async () => {

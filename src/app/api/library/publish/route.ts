@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import {
   checkDailyQuota,
@@ -21,7 +22,7 @@ import {
   validatePackContentQuality,
 } from "@/lib/library/allowlist";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(
     request,
     {
@@ -375,4 +376,4 @@ export async function POST(request: NextRequest) {
     },
     { status: isNewPack ? 201 : 200 }
   );
-}
+}, "/api/library/publish");

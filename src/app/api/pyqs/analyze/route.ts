@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import {
   checkDailyQuota,
   consumeDailyQuota,
-  DAILY_CAPS,
+  getEffectiveDailyCaps,
   refundDailyQuota,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
@@ -28,7 +29,7 @@ import {
   type ExtractedPyqQuestion,
 } from "@/lib/ingestion/pyq-segments";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "pyqs_analyze",
     maxPerIp: 30,
@@ -116,6 +117,7 @@ export async function POST(request: NextRequest) {
   const warnings: string[] = [];
   let chargedGenerations = 0;
   let chargedEmbeddings = 0;
+  const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
 
   try {
     for (const pyqDoc of readyPyqDocs) {
@@ -148,7 +150,7 @@ export async function POST(request: NextRequest) {
           ctx.user.uid,
           "lessonGenerations",
           1,
-          DAILY_CAPS.lessonGenerations
+          dailyCaps.lessonGenerations
         );
         if (!qQuota.allowed) {
           return NextResponse.json(
@@ -173,7 +175,7 @@ export async function POST(request: NextRequest) {
           ctx.user.uid,
           "lessonGenerations",
           1,
-          DAILY_CAPS.lessonGenerations
+          dailyCaps.lessonGenerations
         );
         chargedGenerations += 1;
         totalSegmentsProcessed += 1;
@@ -223,7 +225,7 @@ export async function POST(request: NextRequest) {
           ctx.user.uid,
           "embeddingCalls",
           1,
-          DAILY_CAPS.embeddingCalls
+          dailyCaps.embeddingCalls
         );
         if (!embedQuota.allowed) {
           return NextResponse.json(
@@ -238,7 +240,7 @@ export async function POST(request: NextRequest) {
           ctx.user.uid,
           "embeddingCalls",
           1,
-          DAILY_CAPS.embeddingCalls
+          dailyCaps.embeddingCalls
         );
         chargedEmbeddings += 1;
 
@@ -277,7 +279,7 @@ export async function POST(request: NextRequest) {
             ctx.user.uid,
             "lessonGenerations",
             1,
-            DAILY_CAPS.lessonGenerations
+            dailyCaps.lessonGenerations
           );
           if (!mQuota.allowed) {
             mappingSkipped = true;
@@ -315,7 +317,7 @@ export async function POST(request: NextRequest) {
                   ctx.user.uid,
                   "lessonGenerations",
                   1,
-                  DAILY_CAPS.lessonGenerations
+                  dailyCaps.lessonGenerations
                 );
                 chargedGenerations += 1;
 
@@ -398,4 +400,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+}, "/api/pyqs/analyze");

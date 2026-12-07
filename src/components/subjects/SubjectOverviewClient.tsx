@@ -23,7 +23,13 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { MasteryRing } from "@/components/ui/MasteryRing";
 import { UsageMeter } from "@/components/ui/UsageMeter";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import { TopicTreeEditor } from "@/components/topics/TopicTreeEditor";
+import { AnalysisExplainerCard } from "@/components/subjects/AnalysisExplainerCard";
 import { PublishPackModal } from "@/components/library/PublishPackModal";
 import {
   classifyImportance,
@@ -47,6 +53,7 @@ interface SubjectSummary {
   packId?: string | null;
   packLicense?: string | null;
   packStatus?: "active" | "removed" | null;
+  isDemo?: boolean;
 }
 
 interface DocSummary {
@@ -79,6 +86,7 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishSuccess, setPublishSuccess] = useState<string | null>(null);
   const [remappingId, setRemappingId] = useState<string | null>(null);
+  const [deletingDemo, setDeletingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const filters: TopicFilterState = useMemo(
@@ -178,11 +186,13 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
             documentId: readyPyqs[i].id,
           }),
         });
-        const json = await res.json();
         if (!res.ok) {
-          setError(json.error || "Could not analyse past-year papers.");
+          setError(
+            await getResponseErrorMessage(res, "Could not analyse past-year papers.")
+          );
           return;
         }
+        const json = await res.json();
         totalAnalyzed += Number(json.questionsAnalyzed ?? 0);
         totalMapped += Number(json.questionsMapped ?? 0);
         if (typeof json.warning === "string" && json.warning.trim()) {
@@ -199,8 +209,8 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
       }
       window.dispatchEvent(new Event("padhado-usage-updated"));
       await loadWorkspace();
-    } catch {
-      setError("Network error while analysing PYQs. Please try again.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "analysing past-year papers"));
     } finally {
       setAnalyzingPyq(false);
       setPyqProgressLabel(null);
@@ -220,15 +230,41 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
         }),
       });
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        setError(j.error || "Could not update question mapping.");
+        setError(
+          await getResponseErrorMessage(res, "Could not update question mapping.")
+        );
         return;
       }
       await loadWorkspace();
-    } catch {
-      setError("Network error while updating mapping.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "updating question mapping"));
     } finally {
       setRemappingId(null);
+    }
+  }
+
+  async function handleDeleteDemo() {
+    if (!subject) return;
+    if (!window.confirm("Remove this sample demo subject from your dashboard?")) {
+      return;
+    }
+    setDeletingDemo(true);
+    setError(null);
+    try {
+      const res = await authedFetch(`/api/subjects/${subject.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setError(
+          await getResponseErrorMessage(res, "Could not delete sample demo subject.")
+        );
+        return;
+      }
+      router.replace("/dashboard");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "deleting sample demo subject"));
+    } finally {
+      setDeletingDemo(false);
     }
   }
 
@@ -299,6 +335,29 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
       backLabel="Back to subjects"
     >
       <div className="space-y-4">
+        {subject.isDemo && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
+          >
+            <div>
+              <p className="font-semibold">Sample demo data</p>
+              <p className="mt-0.5 leading-relaxed">
+                Explore the topic ranking and swipeable reel feed right away without uploading
+                files.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={deletingDemo}
+              onClick={handleDeleteDemo}
+              className="min-h-[38px] shrink-0 rounded-xl border border-amber-600/40 bg-surface px-3 font-semibold text-text hover:border-rose-500/60 hover:text-rose-500 disabled:opacity-50"
+            >
+              {deletingDemo ? "Deleting..." : "Delete demo subject"}
+            </button>
+          </div>
+        )}
+
         {isPackRemoved && (
           <div
             role="alert"
@@ -349,6 +408,14 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
               >
                 Make my own editable copy (Coming soon)
               </button>
+            ) : subject.isDemo ? (
+              <Link
+                href={`/subjects/${subject.id}/learn`}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg"
+              >
+                <Play className="h-4 w-4" />
+                Try Reel Feed
+              </Link>
             ) : (
               <>
                 <button
@@ -397,14 +464,15 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
 
         <UsageMeter compact />
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <AnalysisExplainerCard />
+
+        <ActionErrorBanner
+          error={error}
+          onRetry={() => {
+            setError(null);
+            void loadWorkspace();
+          }}
+        />
 
         {/* Workspace Sub-tabs */}
         <div
@@ -492,11 +560,11 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
                     className="absolute left-0 top-9 z-20 w-72 rounded-2xl border border-border bg-surface-elevated p-3 text-xs leading-relaxed text-text shadow-lg"
                   >
                     <p className="font-semibold">
-                      Importance = Frequency × Marks weight × Recency weight
+                      Importance = how often it appears × marks × how recent
                     </p>
                     <p className="mt-1 text-text-muted">
-                      Topics that appear more often, carry higher marks, and appeared in
-                      recent papers rank highest.
+                      Example: BCNF asked 2× (9 marks avg, 2025) scores ~16.6 vs a topic asked
+                      1× (4 marks, 2021) at 2.4.
                     </p>
                   </div>
                 )}

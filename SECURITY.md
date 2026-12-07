@@ -7,8 +7,9 @@
    - `firestore.rules` enforces strict owner-only read access and default-denies all top-level collections (`_rateLimits`, `publicPacks`, `blockedPublishers`, `copyrightReports`).
    - All mutating operations and AI calls go through authenticated Next.js App Router API routes backed by the Firebase Admin SDK. Every route derives `uid` exclusively from the verified Firebase ID token (`verifyIdToken(..., true)`), never from request query strings or JSON bodies.
 
-2. **Email Verification, App Check & Admin Claims**
-   - Upload, Public Library browsing, publishing, importing, and reporting require `email_verified === true` on the verified Firebase token (Google sign-in satisfies this automatically).
+2. **Email Verification, Password Policy, App Check & Admin Claims**
+   - Unverified email/password accounts may create personal subjects and upload/study their own notes under half starter daily quotas (`UNVERIFIED_DAILY_CAPS`); Public Library browsing, publishing, importing, and reporting enforce `email_verified === true` on the Firebase token (Google sign-in satisfies this automatically).
+   - **Password rules & Firebase Spark plan limits**: PadhaDo enforces an 8-character minimum plus checks against common passwords, sequential/repeated characters, and the user's email name on sign-up, `/auth/action` password reset, and Settings password change. Because Firebase client Auth talks directly to `identitytoolkit.googleapis.com`, client-side dictionary/sequence checks can be bypassed by direct REST calls unless backed by server/provider enforcement: **Firebase Console → Authentication → Settings → Password policy** (available on the Spark plan in `Require` mode, with Spark's 3,000 DAU / 150 reset emails/day limits) can enforce minimum length and character-class complexity server-side, while full server-side custom dictionary/pwned-password checks require a Firebase Auth blocking function (Identity Platform / Blaze).
    - Firebase App Check (reCAPTCHA v3) verifies client requests via `X-Firebase-AppCheck` when `APP_CHECK_ENFORCED="true"`, alongside Console enforcement for Cloud Firestore and Authentication.
    - Admin moderation (`admin === true` custom claim) is provisioned offline via `scripts/set-admin-claim.mjs` using the Firebase Admin SDK and verified server-side on every `/api/admin/*` route.
 

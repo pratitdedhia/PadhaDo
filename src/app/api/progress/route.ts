@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import { resolvePackContentRoot } from "@/lib/library/resolve-subject";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "progress_read",
     maxPerIp: 60,
@@ -84,4 +85,4 @@ export async function GET(request: NextRequest) {
     totalTopics,
     weakTopics: weakTopics.slice(0, 20),
   });
-}
+}, "/api/progress");

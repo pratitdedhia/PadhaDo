@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAdminContext } from "@/lib/security/api-helpers";
 import { buildPublicPackMetadataDto } from "@/lib/library/allowlist";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAdminContext(request, {
     scope: "admin_reports",
     maxPerIp: 60,
@@ -69,4 +70,4 @@ export async function GET(request: NextRequest) {
     queue,
     copyrightNotices,
   });
-}
+}, "/api/admin/reports");

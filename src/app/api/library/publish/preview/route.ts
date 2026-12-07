@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -6,7 +7,7 @@ import {
 import { scanPackContentForPii } from "@/lib/library/pii-scan";
 import { LIBRARY_LIMITS } from "@/lib/validation/library";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(
     request,
     {
@@ -123,4 +124,4 @@ export async function GET(request: NextRequest) {
       existingPack,
     },
   });
-}
+}, "/api/library/publish/preview");

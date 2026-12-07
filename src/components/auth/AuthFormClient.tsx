@@ -24,7 +24,9 @@ import {
 } from "lucide-react";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { evaluatePasswordStrength } from "@/lib/validation/password";
 
 interface AuthFormClientProps {
   mode: "login" | "register";
@@ -45,7 +47,8 @@ function mapAuthError(err: unknown): string {
     case "auth/email-already-in-use":
       return "An account with this email already exists. Try logging in instead.";
     case "auth/weak-password":
-      return "Please choose a password with at least 8 characters.";
+    case "auth/password-does-not-meet-requirements":
+      return "Please choose a stronger password (at least 8 characters and not easy to guess).";
     case "auth/invalid-email":
       return "Please enter a valid email address.";
     case "auth/network-request-failed":
@@ -108,13 +111,20 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
     setError(null);
     setInfo(null);
 
-    if (isRegister && password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-    if (isRegister && !rightsAccepted) {
-      setError("Please tick the box below to confirm your upload terms.");
-      return;
+    if (isRegister) {
+      const pwCheck = evaluatePasswordStrength(password, email.trim());
+      if (!pwCheck.valid) {
+        setError(pwCheck.primaryError || "Please choose a stronger password.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      if (!rightsAccepted) {
+        setError("Please tick the box below to confirm your upload terms.");
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -347,6 +357,9 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                 )}
               </button>
             </div>
+            {isRegister && (
+              <PasswordStrengthMeter password={password} email={email} />
+            )}
           </div>
 
           {isRegister && (

@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "pyqs_read",
     maxPerIp: 120,
@@ -62,4 +63,4 @@ export async function GET(request: NextRequest) {
   });
 
   return NextResponse.json({ papers, questions });
-}
+}, "/api/pyqs");

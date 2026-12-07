@@ -17,10 +17,15 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import { AppShell } from "@/components/navigation/AppShell";
 import { UsageMeter } from "@/components/ui/UsageMeter";
-import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
+import { AnalysisExplainerCard } from "@/components/subjects/AnalysisExplainerCard";
 import { extractFileInBrowser } from "@/lib/ingestion/client-extract";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import {
   detectFileTypeByContent,
   isDocumentKindAllowedForPaper,
@@ -117,9 +122,12 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
   const [kind, setKind] = useState<"notes" | "pyq">("notes");
   const [rightsAcceptedOnAccount, setRightsAcceptedOnAccount] = useState(false);
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
+  const [dailyUploadsAtLimit, setDailyUploadsAtLimit] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!configured) {
@@ -138,14 +146,21 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     async function load() {
       setLoading(true);
       try {
-        const [subjRes, docsRes, profileRes] = await Promise.all([
+        const [subjRes, docsRes, profileRes, usageRes] = await Promise.all([
           authedFetch(`/api/subjects/${subjectId}`),
           authedFetch(`/api/documents?subjectId=${encodeURIComponent(subjectId)}`),
           authedFetch("/api/onboarding"),
+          authedFetch("/api/usage"),
         ]);
         if (cancelled) return;
-        if (!subjRes.ok) {
+        if (subjRes.status === 404 || subjRes.status === 403) {
           router.replace("/dashboard");
+          return;
+        }
+        if (!subjRes.ok) {
+          setError(
+            await getResponseErrorMessage(subjRes, "Could not load this subject.")
+          );
           return;
         }
         const sJson = await subjRes.json();
@@ -153,6 +168,10 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         if (docsRes.ok) {
           const dJson = await docsRes.json();
           setDocuments(dJson.documents ?? []);
+        } else {
+          setError(
+            await getResponseErrorMessage(docsRes, "Could not load your uploaded files.")
+          );
         }
         if (profileRes.ok) {
           const pJson = await profileRes.json();
@@ -160,16 +179,42 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           setRightsAcceptedOnAccount(accepted);
           if (accepted) setRightsConfirmed(true);
         }
+        if (usageRes.ok) {
+          const uJson = await usageRes.json();
+          const upMeter = Array.isArray(uJson.meters)
+            ? uJson.meters.find((m: { kind?: string; isAtLimit?: boolean }) => m.kind === "uploadsCount")
+            : null;
+          setDailyUploadsAtLimit(Boolean(upMeter?.isAtLimit));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(getCatchErrorMessage(err, "loading upload workspace"));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
 
     load();
+    const handleUsageUpdated = async () => {
+      try {
+        const uRes = await authedFetch("/api/usage");
+        if (!uRes.ok || cancelled) return;
+        const uJson = await uRes.json();
+        const upMeter = Array.isArray(uJson.meters)
+          ? uJson.meters.find((m: { kind?: string; isAtLimit?: boolean }) => m.kind === "uploadsCount")
+          : null;
+        if (!cancelled) setDailyUploadsAtLimit(Boolean(upMeter?.isAtLimit));
+      } catch {
+        // Ignore transient usage refresh error
+      }
+    };
+    window.addEventListener("padhado-usage-updated", handleUsageUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener("padhado-usage-updated", handleUsageUpdated);
     };
-  }, [configured, authLoading, user, subjectId, authedFetch, router]);
+  }, [configured, authLoading, user, subjectId, authedFetch, router, reloadTick]);
 
   if (authLoading || loading) {
     return <PageSkeleton />;
@@ -209,10 +254,12 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           }),
         });
 
-        const json = await res.json();
         if (!res.ok) {
-          throw new Error(json.error || "Could not process this file.");
+          throw new Error(
+            await getResponseErrorMessage(res, "Could not process this file.")
+          );
         }
+        const json = await res.json();
 
         if (typeof json.paperYear === "number") {
           detectedYear = json.paperYear;
@@ -249,16 +296,14 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     }
   }
 
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const selectedFiles = Array.from(e.target.files ?? []);
-    e.target.value = "";
+  async function processSelectedFiles(selectedFiles: File[]) {
     if (selectedFiles.length === 0) return;
 
     setError(null);
     setSuccessMsg(null);
 
     if (!rightsAcceptedOnAccount && !rightsConfirmed) {
-      setError("Please tick the one-time confirmation box below before uploading.");
+      setError("Please tick the one-time confirmation box above before uploading.");
       return;
     }
 
@@ -342,11 +387,13 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           }),
         });
 
-        const json = await res.json();
         if (!res.ok) {
-          setError(json.error || `Upload failed for "${item.file.name}".`);
+          setError(
+            await getResponseErrorMessage(res, `Upload failed for "${item.file.name}".`)
+          );
           break;
         }
+        const json = await res.json();
 
         const doc: DocumentItem = json.document;
         setRightsAcceptedOnAccount(true);
@@ -355,11 +402,17 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         window.dispatchEvent(new Event("padhado-usage-updated"));
         await runExtractionBatches(doc, item.file);
       }
-    } catch {
-      setError("Network error while uploading. Please try again.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "uploading files"));
     } finally {
       setUploading(false);
     }
+  }
+
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const selectedFiles = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    await processSelectedFiles(selectedFiles);
   }
 
   async function handleRetry(doc: DocumentItem) {
@@ -419,7 +472,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
       backLabel={`Back to ${subjectName}`}
     >
       <div className="space-y-4">
-        <VerifiedEmailBanner actionLabel="upload study material" />
+        <AnalysisExplainerCard defaultOpen={documents.length === 0} />
         <UsageMeter compact />
         <div
           role="tablist"
@@ -503,14 +556,40 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           </div>
         )}
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setReloadTick((n) => n + 1);
+          }}
+        />
+
+        {(() => {
+          const blocker =
+            documents.length >= MAX_FILES
+              ? {
+                  reason: `This subject already has ${MAX_FILES} files (the maximum per subject).`,
+                  nextStep:
+                    "Next step: delete an older file below or create a new subject on your dashboard.",
+                }
+              : dailyUploadsAtLimit
+                ? {
+                    reason: "You have used today's file upload allowance.",
+                    nextStep:
+                      "Next step: your allowance resets automatically tomorrow — meanwhile you can still open topics and study uploaded notes.",
+                  }
+                : null;
+          if (!blocker) return null;
+          return (
+            <div
+              role="status"
+              className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:bg-amber-500/10 dark:text-amber-200 space-y-1"
+            >
+              <p className="font-semibold">{blocker.reason}</p>
+              <p>{blocker.nextStep}</p>
+            </div>
+          );
+        })()}
 
         {successMsg && (
           <div
@@ -544,32 +623,56 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           aria-label="Re-select file to retry processing"
         />
 
-        <button
-          type="button"
-          disabled={uploading || documents.length >= MAX_FILES}
-          onClick={() => {
-            if (!rightsAcceptedOnAccount && !rightsConfirmed) {
-              setError(
-                "Please tick the one-time confirmation box above before uploading."
-              );
-              return;
-            }
-            fileInputRef.current?.click();
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
           }}
-          className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 text-base font-semibold text-accent-fg disabled:opacity-50"
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            if (uploading || documents.length >= MAX_FILES || dailyUploadsAtLimit) return;
+            void processSelectedFiles(Array.from(e.dataTransfer.files ?? []));
+          }}
+          className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors space-y-3 ${
+            dragActive
+              ? "border-accent bg-accent/10"
+              : "border-border bg-surface"
+          }`}
         >
-          {uploading ? (
-            <>
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Uploading...
-            </>
-          ) : (
-            <>
-              <UploadCloud className="h-5 w-5" />
-              {kind === "pyq" ? "Choose PYQ Paper" : "Choose Study Material"}
-            </>
-          )}
-        </button>
+          <p className="text-xs text-text-muted">
+            {kind === "pyq"
+              ? `Drop past-year question papers here (PDF or image, up to ${MAX_MB} MB each)`
+              : `Drop notes, slides, or PDFs here (PDF, Word, Slides, or image, up to ${MAX_MB} MB each)`}
+          </p>
+          <button
+            type="button"
+            disabled={uploading || documents.length >= MAX_FILES || dailyUploadsAtLimit}
+            onClick={() => {
+              if (!rightsAcceptedOnAccount && !rightsConfirmed) {
+                setError(
+                  "Please tick the one-time confirmation box above before uploading."
+                );
+                return;
+              }
+              fileInputRef.current?.click();
+            }}
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 text-base font-semibold text-accent-fg disabled:opacity-50"
+          >
+            {uploading ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" />
+                Uploading...
+              </>
+            ) : (
+              <>
+                <UploadCloud className="h-5 w-5" />
+                {kind === "pyq" ? "Choose PYQ Paper" : "Choose Study Material"}
+              </>
+            )}
+          </button>
+        </div>
 
         {pendingCount > 0 && !uploading && (
           <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">

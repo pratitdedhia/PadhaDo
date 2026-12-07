@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 
-export async function DELETE(
+export const DELETE = withApiErrorHandler(async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -65,4 +66,4 @@ export async function DELETE(
   await batch.commit();
 
   return NextResponse.json({ ok: true });
-}
+}, "/api/documents/[id]");

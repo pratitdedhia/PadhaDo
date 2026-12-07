@@ -24,6 +24,11 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { MasteryRing } from "@/components/ui/MasteryRing";
 import { QuizCard, type QuizData } from "@/components/feed/QuizCard";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import {
   filterAndSortLeafTopics,
   parseTopicFilters,
@@ -70,12 +75,14 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
   const [loading, setLoading] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
   const [subjectName, setSubjectName] = useState("Subject");
+  const [isDemoSubject, setIsDemoSubject] = useState(false);
   const [allTopics, setAllTopics] = useState<TopicNode[]>([]);
   const [feedTopics, setFeedTopics] = useState<TopicNode[]>([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [lessonsByTopic, setLessonsByTopic] = useState<Record<string, LessonData>>({});
   const [flippedMap, setFlippedMap] = useState<Record<string, boolean>>({});
   const [lessonError, setLessonError] = useState<string | null>(null);
+  const [lessonRetryTick, setLessonRetryTick] = useState(0);
   const touchStartYRef = useRef(0);
 
   // Narration (Web Speech API)
@@ -172,6 +179,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
         }
         const sJson = await subjRes.json();
         setSubjectName(sJson.subject?.name || "Subject");
+        setIsDemoSubject(Boolean(sJson.subject?.isDemo));
 
         const tList: TopicNode[] = topicsRes.ok
           ? (await topicsRes.json()).topics ?? []
@@ -244,17 +252,19 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subjectId, topicId: targetTopicId }),
         });
-        const json = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          setLessonError(json.error || "Could not load this lesson.");
+          setLessonError(
+            await getResponseErrorMessage(res, "Could not load this lesson.")
+          );
           return;
         }
+        const json = await res.json();
         setLessonError(null);
         setLessonsByTopic((prev) => ({ ...prev, [targetTopicId]: json.lesson }));
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setLessonError("Network error while loading lesson.");
+          setLessonError(getCatchErrorMessage(err, "loading this lesson"));
         }
       }
     }
@@ -263,7 +273,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [currentTopic, activeQuiz, offlineMode, lessonsByTopic, authedFetch, subjectId]);
+  }, [currentTopic, activeQuiz, offlineMode, lessonsByTopic, authedFetch, subjectId, lessonRetryTick]);
 
   const speechSessionRef = useRef(0);
   const speechOffsetRef = useRef(0);
@@ -564,6 +574,11 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
           >
             <ArrowLeft className="h-4 w-4" />
             <span>{subjectName}</span>
+            {isDemoSubject && (
+              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
+                Demo data
+              </span>
+            )}
           </Link>
 
           <div className="flex items-center gap-2 text-xs text-text-muted">
@@ -683,9 +698,13 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                   <div className="h-20 w-full animate-pulse rounded-2xl bg-surface-elevated" />
                 </div>
               ) : lessonError && !currentLesson ? (
-                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-300">
-                  {lessonError}
-                </div>
+                <ActionErrorBanner
+                  error={lessonError}
+                  onRetry={() => {
+                    setLessonError(null);
+                    setLessonRetryTick((n) => n + 1);
+                  }}
+                />
               ) : currentLesson ? (
                 <div className="space-y-3">
                   {currentLesson.insufficientMaterial && (

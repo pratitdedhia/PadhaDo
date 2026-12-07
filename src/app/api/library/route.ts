@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import { buildPublicPackMetadataDto } from "@/lib/library/allowlist";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(
     request,
     {
@@ -100,4 +101,4 @@ export async function GET(request: NextRequest) {
     packs: sliced.map((doc) => buildPublicPackMetadataDto(doc.id, doc.data())),
     nextCursor,
   });
-}
+}, "/api/library");

@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import { feedbackReportSchema } from "@/lib/validation/phase4-5";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "feedback_report",
     maxPerIp: 20,
@@ -50,4 +51,4 @@ export async function POST(request: NextRequest) {
   });
 
   return NextResponse.json({ ok: true, id: reportRef.id }, { status: 201 });
-}
+}, "/api/feedback");

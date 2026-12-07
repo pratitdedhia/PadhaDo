@@ -23,6 +23,12 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import {
+  DAILY_CAPS,
+  MAX_FILES_PER_SUBJECT,
+  MAX_FILE_SIZE_MB,
+  UNVERIFIED_DAILY_CAPS,
+} from "@/lib/limits/study-limits";
 
 const HOW_IT_WORKS = [
   {
@@ -87,7 +93,19 @@ const FAQS = [
   },
   {
     q: "What files can I upload?",
-    a: "You can upload PDFs, Word documents (DOCX), PowerPoint slides (PPTX), and clear photos or scans (PNG, JPG, WEBP) up to 25 MB each.",
+    a: `You can upload PDFs, Word documents (DOCX), PowerPoint slides (PPTX), and clear photos or scans (PNG, JPG, WEBP) up to ${MAX_FILE_SIZE_MB} MB each.`,
+  },
+  {
+    q: "Which AI does PadhaDo use?",
+    a: "PadhaDo uses Google Gemini to create topic maps, short swipeable lessons, and practice quizzes directly from your own uploaded material. Your uploaded notes and papers are never used to train AI models.",
+  },
+  {
+    q: "How much can I upload?",
+    a: `You can keep up to ${MAX_FILES_PER_SUBJECT} files per subject (up to ${MAX_FILE_SIZE_MB} MB each). Verified accounts get ${DAILY_CAPS.uploadsCount} file uploads, ${DAILY_CAPS.ocrPages} scanned pages, and ${DAILY_CAPS.lessonGenerations} AI lessons/quizzes per day (new unverified accounts start at half: ${UNVERIFIED_DAILY_CAPS.uploadsCount} uploads, ${UNVERIFIED_DAILY_CAPS.ocrPages} scanned pages, and ${UNVERIFIED_DAILY_CAPS.lessonGenerations} AI lessons/quizzes daily).`,
+  },
+  {
+    q: "Storage & limits — are my original files kept on servers?",
+    a: "Original PDFs, slides, Word docs, and photos are not stored on our servers — only the extracted study text needed to build your lessons and quizzes is saved privately in your account. If you ever reach a daily free limit, PadhaDo shows a gentle notice explaining when it resets tomorrow instead of failing unexpectedly.",
   },
   {
     q: "Is my material private?",

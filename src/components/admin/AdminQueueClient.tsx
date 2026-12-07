@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation";
 import { Ban, CheckCircle2, Eye, Loader2, Shield, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import {
+  getCatchErrorMessage,
+  getResponseErrorMessage,
+} from "@/lib/client/api-error";
 import { AppShell } from "@/components/navigation/AppShell";
 
 interface QueueItem {
@@ -47,16 +52,16 @@ export function AdminQueueClient() {
   const loadQueue = useCallback(async () => {
     try {
       const res = await authedFetch("/api/admin/reports");
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Could not load moderation queue.");
+        setError(await getResponseErrorMessage(res, "Could not load moderation queue."));
         return;
       }
+      const json = await res.json();
       setError(null);
       setQueue(json.queue ?? []);
       setNotices(json.copyrightNotices ?? []);
-    } catch {
-      setError("Network error while loading moderation queue.");
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "loading moderation queue"));
     } finally {
       setLoading(false);
     }
@@ -72,16 +77,16 @@ export function AdminQueueClient() {
     async function init() {
       try {
         const res = await authedFetch("/api/admin/reports");
-        const json = await res.json();
         if (!active) return;
         if (!res.ok) {
-          setError(json.error || "Could not load moderation queue.");
+          setError(await getResponseErrorMessage(res, "Could not load moderation queue."));
           return;
         }
+        const json = await res.json();
         setQueue(json.queue ?? []);
         setNotices(json.copyrightNotices ?? []);
-      } catch {
-        if (active) setError("Network error while loading moderation queue.");
+      } catch (err) {
+        if (active) setError(getCatchErrorMessage(err, "loading moderation queue"));
       }
     }
     void init();
@@ -92,13 +97,17 @@ export function AdminQueueClient() {
 
   async function inspectPack(packId: string) {
     setError(null);
-    const res = await authedFetch(`/api/admin/packs/${packId}`);
-    const json = await res.json();
-    if (!res.ok) {
-      setError(json.error || "Could not load pack details.");
-      return;
+    try {
+      const res = await authedFetch(`/api/admin/packs/${packId}`);
+      if (!res.ok) {
+        setError(await getResponseErrorMessage(res, "Could not load pack details."));
+        return;
+      }
+      const json = await res.json();
+      setSelected(json);
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "loading pack details"));
     }
-    setSelected(json);
   }
 
   async function takeAction(
@@ -113,14 +122,15 @@ export function AdminQueueClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, reason }),
       });
-      const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Action failed.");
+        setError(await getResponseErrorMessage(res, "Action failed."));
         return;
       }
       setReason("");
       setSelected(null);
       await loadQueue();
+    } catch (err) {
+      setError(getCatchErrorMessage(err, "running moderation action"));
     } finally {
       setActing(false);
     }
@@ -145,14 +155,7 @@ export function AdminQueueClient() {
   return (
     <AppShell title="Moderation Queue" backHref="/dashboard" backLabel="Back to dashboard">
       <div className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300"
-          >
-            {error}
-          </div>
-        )}
+        <ActionErrorBanner error={error} onRetry={() => void loadQueue()} />
 
         <section className="space-y-2.5">
           <h2 className="text-sm font-semibold">Flagged or Reported Packs ({queue.length})</h2>

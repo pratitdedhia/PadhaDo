@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { logSecurityEvent } from "@/lib/security/audit-log";
 
-export async function POST(
+export const POST = withApiErrorHandler(async function POST(
   request: NextRequest,
   context: { params: Promise<{ packId: string }> }
 ) {
@@ -152,4 +153,4 @@ export async function POST(
     },
     { status: 201 }
   );
-}
+}, "/api/library/[packId]/import");

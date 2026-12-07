@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -6,7 +7,7 @@ import {
 import { remapQuestionSchema } from "@/lib/validation/phase2-3";
 import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
 
-export async function PATCH(
+export const PATCH = withApiErrorHandler(async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -87,4 +88,4 @@ export async function PATCH(
   });
 
   return NextResponse.json({ ok: true });
-}
+}, "/api/questions/[id]");

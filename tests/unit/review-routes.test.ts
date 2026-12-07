@@ -41,17 +41,31 @@ vi.mock("@/lib/vector/search", () => {
   };
 });
 
-vi.mock("@/lib/security/rate-limit", () => ({
-  DAILY_CAPS: {
+vi.mock("@/lib/security/rate-limit", () => {
+  const DAILY_CAPS = {
     uploadsCount: 60,
     ocrPages: 400,
     embeddingCalls: 600,
     lessonGenerations: 100,
-  },
-  checkDailyQuota: mockState.checkDailyQuota,
-  consumeDailyQuota: mockState.consumeDailyQuota,
-  refundDailyQuota: mockState.refundDailyQuota,
-}));
+    publishesCount: 3,
+  };
+  const UNVERIFIED_DAILY_CAPS = {
+    uploadsCount: 30,
+    ocrPages: 200,
+    embeddingCalls: 300,
+    lessonGenerations: 50,
+    publishesCount: 0,
+  };
+  return {
+    DAILY_CAPS,
+    UNVERIFIED_DAILY_CAPS,
+    getEffectiveDailyCaps: (emailVerified: boolean) =>
+      emailVerified ? DAILY_CAPS : UNVERIFIED_DAILY_CAPS,
+    checkDailyQuota: mockState.checkDailyQuota,
+    consumeDailyQuota: mockState.consumeDailyQuota,
+    refundDailyQuota: mockState.refundDailyQuota,
+  };
+});
 
 import { POST as lessonPost } from "@/app/api/learn/lesson/route";
 import { POST as processBatchPost } from "@/app/api/documents/[id]/process-batch/route";

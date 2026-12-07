@@ -6,6 +6,12 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import type { NextRequest } from "next/server";
 
 export function isFirebaseAdminConfigured(): boolean {
+  if (
+    process.env.FIRESTORE_EMULATOR_HOST ||
+    process.env.FIREBASE_AUTH_EMULATOR_HOST
+  ) {
+    return true;
+  }
   const pid = process.env.FIREBASE_PROJECT_ID || "";
   const email = process.env.FIREBASE_CLIENT_EMAIL || "";
   const key = process.env.FIREBASE_PRIVATE_KEY || "";
@@ -23,11 +29,22 @@ function getAdminApp(): App {
     return getApp();
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    "padhado-ed5b3";
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
 
-  if (!projectId || !clientEmail || !rawPrivateKey) {
+  if (
+    (process.env.FIRESTORE_EMULATOR_HOST ||
+      process.env.FIREBASE_AUTH_EMULATOR_HOST) &&
+    (!clientEmail || !rawPrivateKey || clientEmail.includes("xxxxx"))
+  ) {
+    return initializeApp({ projectId });
+  }
+
+  if (!process.env.FIREBASE_PROJECT_ID || !clientEmail || !rawPrivateKey) {
     throw new Error(
       "Firebase Admin credentials (FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY) are not configured."
     );
@@ -60,6 +77,7 @@ export interface VerifiedUser {
   name: string | null;
   emailVerified: boolean;
   isAdmin: boolean;
+  authTime?: number;
 }
 
 /**
@@ -87,6 +105,7 @@ export async function verifyFirebaseRequest(
       name: typeof decoded.name === "string" ? decoded.name : null,
       emailVerified: Boolean(decoded.email_verified),
       isAdmin: decoded.admin === true,
+      authTime: typeof decoded.auth_time === "number" ? decoded.auth_time : undefined,
     };
   } catch {
     return null;

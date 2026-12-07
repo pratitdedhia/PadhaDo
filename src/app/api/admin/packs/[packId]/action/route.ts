@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAdminContext,
@@ -10,7 +11,7 @@ import { logSecurityEvent } from "@/lib/security/audit-log";
 import { adminPackActionSchema } from "@/lib/validation/library";
 import { deleteAllPackSnapshots } from "@/lib/library/versions";
 
-export async function POST(
+export const POST = withApiErrorHandler(async function POST(
   request: NextRequest,
   context: { params: Promise<{ packId: string }> }
 ) {
@@ -128,4 +129,4 @@ export async function POST(
     visibilityStatus: "taken_down",
     publisherBlocked: parsed.data.action === "block_publisher" && Boolean(ownerUid),
   });
-}
+}, "/api/admin/packs/[packId]/action");

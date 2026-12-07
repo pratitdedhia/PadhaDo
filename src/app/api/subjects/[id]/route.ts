@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -7,7 +8,7 @@ import {
 import { updateSubjectSchema } from "@/lib/validation/schemas";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 
-export async function GET(
+export const GET = withApiErrorHandler(async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -62,11 +63,12 @@ export async function GET(
       packTitle: packTitle ?? (d.packTitle ? String(d.packTitle) : null),
       packStatus,
       packIncludeNoteText,
+      isDemo: Boolean(d.isDemo),
     },
   });
-}
+}, "/api/subjects/[id]");
 
-export async function PATCH(
+export const PATCH = withApiErrorHandler(async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -131,9 +133,9 @@ export async function PATCH(
       documentCount: Number(d.documentCount ?? 0),
     },
   });
-}
+}, "/api/subjects/[id]");
 
-export async function DELETE(
+export const DELETE = withApiErrorHandler(async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -181,4 +183,4 @@ export async function DELETE(
   await ctx.db.recursiveDelete(subjectRef);
 
   return NextResponse.json({ ok: true });
-}
+}, "/api/subjects/[id]");

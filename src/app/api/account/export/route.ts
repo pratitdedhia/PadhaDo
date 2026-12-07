@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "account_export",
     maxPerIp: 10,
@@ -65,4 +66,4 @@ export async function GET(request: NextRequest) {
       "Content-Disposition": 'attachment; filename="padhado-data-export.json"',
     },
   });
-}
+}, "/api/account/export");

@@ -80,7 +80,7 @@ export async function requireAuthenticatedContext(
       errorResponse: NextResponse.json(
         {
           error:
-            "Please verify your email address before uploading, publishing, or using the library.",
+            "Verify your email address to unlock publishing and the Public Library.",
         },
         { status: 403 }
       ),

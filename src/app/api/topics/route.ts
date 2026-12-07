@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
@@ -9,7 +10,7 @@ import { sanitizePlainText } from "@/lib/security/sanitize";
 import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
 import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiErrorHandler(async function GET(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "topics_read",
     maxPerIp: 120,
@@ -95,9 +96,9 @@ export async function GET(request: NextRequest) {
   });
 
   return NextResponse.json({ topics });
-}
+}, "/api/topics");
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = withApiErrorHandler(async function PATCH(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "topics_write",
     maxPerIp: 60,
@@ -295,4 +296,4 @@ export async function PATCH(request: NextRequest) {
   });
 
   return NextResponse.json({ ok: true });
-}
+}, "/api/topics");

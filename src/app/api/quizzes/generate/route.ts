@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import {
   checkDailyQuota,
   consumeDailyQuota,
-  DAILY_CAPS,
+  getEffectiveDailyCaps,
   refundDailyQuota,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
@@ -12,7 +13,7 @@ import { searchSubjectChunks, VectorIndexNotReadyError } from "@/lib/vector/sear
 import { aiQuizOutputSchema, quizGenerateSchema } from "@/lib/validation/phase4-5";
 import { resolveAccessibleSubject } from "@/lib/library/resolve-subject";
 
-export async function POST(request: NextRequest) {
+export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
     scope: "quiz_generate",
     maxPerIp: 25,
@@ -68,18 +69,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "No topics found for quiz." }, { status: 404 });
   }
 
+  const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
   const [embedQuota, lessonQuota] = await Promise.all([
     checkDailyQuota(
       ctx.user.uid,
       "embeddingCalls",
       1,
-      DAILY_CAPS.embeddingCalls
+      dailyCaps.embeddingCalls
     ),
     checkDailyQuota(
       ctx.user.uid,
       "lessonGenerations",
       1,
-      DAILY_CAPS.lessonGenerations
+      dailyCaps.lessonGenerations
     ),
   ]);
   if (!embedQuota.allowed || !lessonQuota.allowed) {
@@ -114,7 +116,7 @@ export async function POST(request: NextRequest) {
         ctx.user.uid,
         "embeddingCalls",
         1,
-        DAILY_CAPS.embeddingCalls
+        dailyCaps.embeddingCalls
       );
       chargedEmbedding = true;
 
@@ -161,7 +163,7 @@ export async function POST(request: NextRequest) {
       ctx.user.uid,
       "lessonGenerations",
       1,
-      DAILY_CAPS.lessonGenerations
+      dailyCaps.lessonGenerations
     );
     chargedGeneration = true;
 
@@ -210,4 +212,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+}, "/api/quizzes/generate");
