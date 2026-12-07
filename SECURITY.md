@@ -34,6 +34,6 @@
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability, privacy issue, or data leak:
-- Use your repository's private **Security Advisories** channel or contact the deployment's Grievance / Security contact listed on `/contact` with steps to reproduce and affected endpoints.
-- Please do not test against other students' accounts or publicly disclose details until we investigate and deploy a fix.
-- We aim to acknowledge reports within **48 hours** and resolve verified security issues promptly.
+- Use your repository's private **Security Advisories** channel or email the deployment's monitored Grievance / Security address listed on `/contact` (when configured).
+- Please do not test against other students' accounts or publicly disclose details until the operator has investigated and deployed a fix.
+- Response commitments apply once the deployment owner configures and staffs the monitored inbox (`NEXT_PUBLIC_CONTACT_EMAIL` / `NEXT_PUBLIC_GRIEVANCE_EMAIL` with `NEXT_PUBLIC_CONTACT_SLA_CONFIRMED=true`).

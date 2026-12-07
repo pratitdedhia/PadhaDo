@@ -39,8 +39,11 @@ Mobile-first PWA where students upload their college notes and past-year questio
    | `GEMINI_API_KEY` | Server | Server-only Gemini API key |
    | `GEMINI_MODEL` | Server | Default `gemini-3.5-flash-lite` |
    | `GEMINI_EMBEDDING_MODEL` | Server | Default `gemini-embedding-001` |
+   | `GEMINI_PAID_TIER_CONFIRMED` | Server | Set `"true"` after confirming Paid Services billing (required for non-training privacy & EEA/UK/CH compliance) |
    | `APP_CHECK_ENFORCED` | Server | Set `"true"` in production to require `X-Firebase-AppCheck` tokens |
    | `TRUSTED_PROXY_PLATFORM` | Server | `"vercel"` (default), `"cloudflare"`, or `"firebase"` for IP rate limits |
+   | `NEXT_PUBLIC_CONTACT_EMAIL` / `NEXT_PUBLIC_GRIEVANCE_EMAIL` / `NEXT_PUBLIC_COPYRIGHT_EMAIL` | Client | Monitored support, grievance, and copyright contact emails (`npm run check:deploy` validates readiness) |
+   | `NEXT_PUBLIC_CONTACT_SLA_CONFIRMED` | Client | Set `"true"` only when monitored inbox staffing supports advertised turnaround timelines |
 
 3. **Firebase Console Setup (`padhado-ed5b3`)**:
    - **Authentication → Sign-in method & Password Policy**:

@@ -76,12 +76,12 @@ export default function ContactPage() {
         <section className="space-y-2 border-t border-border pt-4">
           <div className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 text-accent" />
-            <h2 className="text-base font-semibold">Grievance Officer</h2>
+            <h2 className="text-base font-semibold">Grievance Officer &amp; Security Reports</h2>
           </div>
           <p className="text-sm leading-relaxed text-text-muted">
-            For complaints regarding personal data, account privacy, unsafe content, or
-            moderation decisions, our Grievance Officer acknowledges requests within 48 hours
-            and aims to resolve them within 15 days.
+            {config.contactSlaConfirmed
+              ? "For complaints regarding personal data, account privacy, unsafe content, security issues, or moderation decisions, our monitored Grievance Officer inbox acknowledges requests within 48 hours and aims to resolve them within 15 days."
+              : "For privacy, security, unsafe content, or moderation complaints, check the configured operator contact below or use our in-app moderation and account tools."}
           </p>
           <div className="rounded-2xl border border-border bg-bg p-3.5 text-sm text-text-muted space-y-1">
             <p>

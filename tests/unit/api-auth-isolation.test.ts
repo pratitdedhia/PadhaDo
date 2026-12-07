@@ -143,6 +143,39 @@ vi.mock("@/lib/security/rate-limit", () => {
   checkDailyQuota: vi.fn(async () => ({ allowed: true, used: 0, limit: 100 })),
   consumeDailyQuota: vi.fn(async () => ({ allowed: true, used: 1 })),
   refundDailyQuota: vi.fn(async () => 0),
+  reserveDailyQuota: vi.fn(async (uid: string, kind: string, amount: number, limit = 100) => ({
+    id: `res_${kind}`,
+    uid,
+    dateKey: "2026-12-07",
+    kind,
+    amount,
+    limit,
+    used: amount,
+    allowed: true,
+    charged: true,
+  })),
+  reserveMultipleDailyQuotas: vi.fn(
+    async (uid: string, items: Array<{ kind: string; amount: number; limit?: number }>) =>
+      items.map((it) => ({
+        id: `res_${it.kind}`,
+        uid,
+        dateKey: "2026-12-07",
+        kind: it.kind,
+        amount: it.amount,
+        limit: it.limit ?? 100,
+        used: it.amount,
+        allowed: true,
+        charged: true,
+      }))
+  ),
+  commitQuotaReservation: vi.fn(async () => undefined),
+  refundQuotaReservation: vi.fn(async () => 0),
+  QUOTA_EXCEEDED_CODE: "QUOTA_EXCEEDED",
+  quotaExceededResponse: (msg = "Daily limit reached") =>
+    new Response(JSON.stringify({ error: msg, code: "QUOTA_EXCEEDED" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    }),
   };
 });
 

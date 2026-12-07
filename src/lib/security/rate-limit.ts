@@ -8,7 +8,7 @@ import {
 } from "@/lib/limits/study-limits";
 
 export { DAILY_CAPS, UNVERIFIED_DAILY_CAPS, getEffectiveDailyCaps, type DailyQuotaKind };
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase-admin";
 
@@ -231,6 +231,281 @@ export function buildUsageMeters(
         isAtLimit: used >= limit,
       };
     });
+}
+
+export const QUOTA_EXCEEDED_CODE = "QUOTA_EXCEEDED";
+
+export function quotaExceededResponse(
+  message = "Daily study limit reached for your account. Limits reset at 00:00 UTC."
+) {
+  return NextResponse.json(
+    {
+      error: message,
+      code: QUOTA_EXCEEDED_CODE,
+    },
+    { status: 429 }
+  );
+}
+
+export interface QuotaReservation {
+  id: string;
+  uid: string;
+  dateKey: string;
+  kind: DailyQuotaKind;
+  amount: number;
+  limit: number;
+  used: number;
+  allowed: boolean;
+  charged: boolean;
+}
+
+export async function reserveDailyQuota(
+  uid: string,
+  kind: DailyQuotaKind,
+  amount: number,
+  dailyLimit: number = DAILY_CAPS[kind],
+  options?: { idempotencyKey?: string }
+): Promise<QuotaReservation> {
+  const results = await reserveMultipleDailyQuotas(
+    uid,
+    [{ kind, amount, limit: dailyLimit }],
+    options
+  );
+  return results[0];
+}
+
+/**
+ * Atomically reserves one or more daily quota counters inside a single Firestore
+ * transaction before executing expensive work. Supports optional `idempotencyKey`
+ * so duplicate/retried requests never double-charge.
+ */
+export async function reserveMultipleDailyQuotas(
+  uid: string,
+  items: Array<{ kind: DailyQuotaKind; amount: number; limit?: number }>,
+  options?: { idempotencyKey?: string }
+): Promise<QuotaReservation[]> {
+  const dateKey = getTodayUtcKey();
+  const rawKey = options?.idempotencyKey?.trim() || "";
+
+  if (items.every((item) => item.amount <= 0)) {
+    const usage = await getDailyUsage(uid);
+    return items.map((item) => ({
+      id: rawKey ? hashBucketKey(`${item.kind}:${rawKey}`) : crypto.randomUUID(),
+      uid,
+      dateKey,
+      kind: item.kind,
+      amount: 0,
+      limit: item.limit ?? DAILY_CAPS[item.kind],
+      used: usage[item.kind] ?? 0,
+      allowed: true,
+      charged: false,
+    }));
+  }
+
+  const db = getAdminDb();
+  const usageRef = db.collection("users").doc(uid).collection("usage").doc(dateKey);
+
+  return db.runTransaction(async (tx) => {
+    const usageSnap = await tx.get(usageRef);
+    const usageData = usageSnap.exists ? usageSnap.data() || {} : {};
+
+    const resRefs = items.map((item) => {
+      const id = rawKey
+        ? hashBucketKey(`${item.kind}:${rawKey}`)
+        : crypto.randomUUID();
+      return {
+        item,
+        id,
+        limit: item.limit ?? DAILY_CAPS[item.kind],
+        ref: usageRef.collection("reservations").doc(id),
+      };
+    });
+
+    const resSnaps = await Promise.all(
+      resRefs.map(async (entry) => ({
+        ...entry,
+        snap: rawKey ? await tx.get(entry.ref) : null,
+      }))
+    );
+
+    const pendingCounts: Record<string, number> = {};
+    for (const k of Object.keys(DAILY_CAPS)) {
+      pendingCounts[k] = Math.max(0, Number(usageData[k] || 0));
+    }
+
+    const plannedResults: QuotaReservation[] = [];
+    let rejected = false;
+
+    for (const entry of resSnaps) {
+      const existingData = entry.snap?.exists ? entry.snap.data() : null;
+      if (
+        existingData &&
+        (existingData.status === "reserved" || existingData.status === "committed")
+      ) {
+        plannedResults.push({
+          id: entry.id,
+          uid,
+          dateKey,
+          kind: entry.item.kind,
+          amount: entry.item.amount,
+          limit: entry.limit,
+          used: pendingCounts[entry.item.kind],
+          allowed: true,
+          charged: false,
+        });
+        continue;
+      }
+
+      if (entry.item.amount <= 0) {
+        plannedResults.push({
+          id: entry.id,
+          uid,
+          dateKey,
+          kind: entry.item.kind,
+          amount: 0,
+          limit: entry.limit,
+          used: pendingCounts[entry.item.kind],
+          allowed: true,
+          charged: false,
+        });
+        continue;
+      }
+
+      const nextCount = pendingCounts[entry.item.kind] + entry.item.amount;
+      if (nextCount > entry.limit) {
+        rejected = true;
+        plannedResults.push({
+          id: entry.id,
+          uid,
+          dateKey,
+          kind: entry.item.kind,
+          amount: entry.item.amount,
+          limit: entry.limit,
+          used: pendingCounts[entry.item.kind],
+          allowed: false,
+          charged: false,
+        });
+      } else {
+        pendingCounts[entry.item.kind] = nextCount;
+        plannedResults.push({
+          id: entry.id,
+          uid,
+          dateKey,
+          kind: entry.item.kind,
+          amount: entry.item.amount,
+          limit: entry.limit,
+          used: nextCount,
+          allowed: true,
+          charged: true,
+        });
+      }
+    }
+
+    if (rejected) {
+      return plannedResults.map((r) => ({ ...r, allowed: false, charged: false }));
+    }
+
+    const usageUpdate: Record<string, unknown> = {
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    let hasCharge = false;
+    for (let i = 0; i < resSnaps.length; i++) {
+      const res = plannedResults[i];
+      if (!res.charged) continue;
+      hasCharge = true;
+      usageUpdate[res.kind] = pendingCounts[res.kind];
+      tx.set(resSnaps[i].ref, {
+        kind: res.kind,
+        amount: res.amount,
+        status: "reserved",
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (hasCharge) {
+      tx.set(usageRef, usageUpdate, { merge: true });
+    }
+
+    return plannedResults;
+  });
+}
+
+/**
+ * Locks in a quota reservation once work succeeds so post-success cleanup cannot refund it.
+ */
+export async function commitQuotaReservation(
+  reservation: QuotaReservation | null | undefined
+): Promise<void> {
+  if (!reservation || !reservation.allowed || !reservation.charged || reservation.amount <= 0) {
+    return;
+  }
+  const db = getAdminDb();
+  const resRef = db
+    .collection("users")
+    .doc(reservation.uid)
+    .collection("usage")
+    .doc(reservation.dateKey)
+    .collection("reservations")
+    .doc(reservation.id);
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(resRef);
+    if (!snap.exists || snap.data()?.status !== "reserved") return;
+    tx.set(
+      resRef,
+      {
+        status: "committed",
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  });
+}
+
+/**
+ * Refunds an active (`reserved`) quota reservation exactly once when downstream work fails.
+ */
+export async function refundQuotaReservation(
+  reservation: QuotaReservation | null | undefined
+): Promise<number> {
+  if (!reservation || !reservation.allowed || !reservation.charged || reservation.amount <= 0) {
+    return 0;
+  }
+  const db = getAdminDb();
+  const usageRef = db
+    .collection("users")
+    .doc(reservation.uid)
+    .collection("usage")
+    .doc(reservation.dateKey);
+  const resRef = usageRef.collection("reservations").doc(reservation.id);
+
+  return db.runTransaction(async (tx) => {
+    const [usageSnap, resSnap] = await Promise.all([tx.get(usageRef), tx.get(resRef)]);
+    if (!resSnap.exists || resSnap.data()?.status !== "reserved") {
+      return Number(usageSnap.data()?.[reservation.kind] || 0);
+    }
+    const usageData = usageSnap.exists ? usageSnap.data() || {} : {};
+    const current = Math.max(0, Number(usageData[reservation.kind] || 0));
+    const next = Math.max(0, current - reservation.amount);
+    tx.set(
+      usageRef,
+      {
+        [reservation.kind]: next,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    tx.set(
+      resRef,
+      {
+        status: "refunded",
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return next;
+  });
 }
 
 /**

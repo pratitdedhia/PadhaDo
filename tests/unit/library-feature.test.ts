@@ -227,6 +227,33 @@ vi.mock("@/lib/security/rate-limit", async (importOriginal) => {
     ...actual,
     checkDailyQuota: vi.fn(async () => ({ allowed: true, used: 0, limit: 3 })),
     consumeDailyQuota: vi.fn(async () => ({ allowed: true, used: 1 })),
+    reserveDailyQuota: vi.fn(async (uid: string, kind: string, amount: number, limit = 3) => ({
+      id: `res_${kind}`,
+      uid,
+      dateKey: "2026-12-07",
+      kind,
+      amount,
+      limit,
+      used: amount,
+      allowed: true,
+      charged: true,
+    })),
+    reserveMultipleDailyQuotas: vi.fn(
+      async (uid: string, items: Array<{ kind: string; amount: number; limit?: number }>) =>
+        items.map((it) => ({
+          id: `res_${it.kind}`,
+          uid,
+          dateKey: "2026-12-07",
+          kind: it.kind,
+          amount: it.amount,
+          limit: it.limit ?? 100,
+          used: it.amount,
+          allowed: true,
+          charged: true,
+        }))
+    ),
+    commitQuotaReservation: vi.fn(async () => undefined),
+    refundQuotaReservation: vi.fn(async () => 0),
   };
 });
 

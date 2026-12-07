@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "check:deploy": "node scripts/check-deploy-readiness.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rules": "npx firebase-tools emulators:exec --only firestore \"npx vitest run tests/rules/firestore.rules.test.ts\"",

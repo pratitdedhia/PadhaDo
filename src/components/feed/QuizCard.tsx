@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Loader2, Sparkles, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, Sparkles, XCircle } from "lucide-react";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import {
   getCatchErrorMessage,
@@ -13,6 +13,7 @@ export interface QuizQuestionView {
   prompt: string;
   options: string[];
   sourceLabel: string;
+  isGrounded?: boolean;
 }
 
 export interface QuizData {
@@ -27,6 +28,7 @@ interface GradedResult {
   correctIndex: number;
   explanation: string;
   sourceLabel: string;
+  isGrounded?: boolean;
 }
 
 export function QuizCard({
@@ -43,9 +45,15 @@ export function QuizCard({
   onSkip: () => void;
 }) {
   const [selected, setSelected] = useState<Record<number, number>>({});
+  const [idempotencyKey] = useState(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${quiz.id}_${Date.now()}`
+  );
   const [submitting, setSubmitting] = useState(false);
   const [results, setResults] = useState<GradedResult[] | null>(null);
   const [score, setScore] = useState<{ score: number; total: number } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const allAnswered = quiz.questions.every((_, i) => selected[i] !== undefined);
@@ -53,13 +61,33 @@ export function QuizCard({
   async function handleSubmit() {
     setSubmitting(true);
     setError(null);
+    setStatusNotice(null);
     try {
       const answers = quiz.questions.map((_, i) => selected[i] ?? 0);
       const res = await authedFetch("/api/quizzes/attempt", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subjectId, quizId: quiz.id, answers }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({
+          subjectId,
+          quizId: quiz.id,
+          answers,
+          idempotencyKey,
+        }),
       });
+      if (res.status === 409) {
+        const json = await res.json().catch(() => null);
+        if (json && Array.isArray(json.results)) {
+          setResults(json.results);
+          setScore({ score: Number(json.score ?? 0), total: Number(json.total ?? quiz.questions.length) });
+          setStatusNotice(
+            json.error || "This quiz was already graded earlier."
+          );
+          return;
+        }
+      }
       if (!res.ok) {
         setError(await getResponseErrorMessage(res, "Could not grade quiz."));
         return;
@@ -67,6 +95,11 @@ export function QuizCard({
       const json = await res.json();
       setResults(json.results || []);
       setScore({ score: json.score, total: json.total });
+      if (json.cooldownActive) {
+        setStatusNotice(
+          "Answers checked! Mastery advances after the topic review cooldown window."
+        );
+      }
     } catch (err) {
       setError(getCatchErrorMessage(err, "submitting quiz"));
     } finally {
@@ -95,17 +128,31 @@ export function QuizCard({
           retryLabel="Retry"
         />
 
+        {statusNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200"
+          >
+            {statusNotice}
+          </div>
+        )}
+
         <div className="space-y-4">
           {quiz.questions.map((q, qIdx) => {
             const resItem = results?.find((r) => r.index === qIdx);
+            const citationLabel = resItem?.sourceLabel || q.sourceLabel;
+            const grounded =
+              resItem?.isGrounded !== undefined ? resItem.isGrounded : q.isGrounded !== false;
+
             return (
-              <div
+              <fieldset
                 key={qIdx}
                 className="rounded-2xl border border-border bg-bg p-3.5 space-y-2.5"
               >
-                <p className="text-sm font-semibold leading-snug">
+                <legend className="text-sm font-semibold leading-snug">
                   {qIdx + 1}. {q.prompt}
-                </p>
+                </legend>
                 <div className="space-y-1.5">
                   {q.options.map((opt, oIdx) => {
                     const isChosen = selected[qIdx] === oIdx;
@@ -117,11 +164,12 @@ export function QuizCard({
                       <button
                         key={oIdx}
                         type="button"
+                        aria-pressed={isChosen}
                         disabled={Boolean(results)}
                         onClick={() =>
                           setSelected((prev) => ({ ...prev, [qIdx]: oIdx }))
                         }
-                        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                           isCorrect
                             ? "border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
                             : isWrongChosen
@@ -132,21 +180,29 @@ export function QuizCard({
                         }`}
                       >
                         <span>{opt}</span>
-                        {isCorrect && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-                        {isWrongChosen && <XCircle className="h-4 w-4 shrink-0" />}
+                        {isCorrect && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                        {isWrongChosen && <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
                       </button>
                     );
                   })}
                 </div>
                 {resItem && (
-                  <div className="rounded-xl bg-surface p-2.5 text-xs text-text-muted">
+                  <div
+                    role="status"
+                    className="rounded-xl bg-surface p-2.5 text-xs text-text-muted"
+                  >
                     <p>{resItem.explanation}</p>
-                    <p className="mt-1 text-[11px] text-accent">
-                      Source: {resItem.sourceLabel}
+                    <p
+                      className={`mt-1 flex items-center gap-1 text-[11px] ${
+                        grounded ? "text-accent" : "text-amber-700 dark:text-amber-300"
+                      }`}
+                    >
+                      {!grounded && <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                      <span>Source: {citationLabel}</span>
                     </p>
                   </div>
                 )}
-              </div>
+              </fieldset>
             );
           })}
         </div>

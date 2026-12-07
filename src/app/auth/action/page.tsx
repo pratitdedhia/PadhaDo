@@ -154,7 +154,7 @@ function AuthActionInner() {
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="At least 8 characters"
-                  className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-12 text-base text-text focus:border-accent focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-12 text-base text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
                 <button
                   type="button"
@@ -181,7 +181,7 @@ function AuthActionInner() {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter new password"
-                className="min-h-[48px] w-full rounded-xl border border-border bg-surface px-4 text-base text-text focus:border-accent focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-border bg-surface px-4 text-base text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             </div>
 

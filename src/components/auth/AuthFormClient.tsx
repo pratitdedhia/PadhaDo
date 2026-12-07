@@ -291,7 +291,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="e.g., Aarav"
-                  className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
               </div>
             </div>
@@ -311,7 +311,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@college.edu"
-                className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             </div>
           </div>
@@ -342,7 +342,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="At least 8 characters"
-                className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-12 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-12 text-base text-text placeholder:text-text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
               <button
                 type="button"
@@ -382,7 +382,7 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter password"
-                    className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                    className="min-h-[48px] w-full rounded-xl border border-border bg-surface pl-10 pr-4 text-base text-text placeholder:text-text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   />
                 </div>
               </div>
@@ -395,9 +395,13 @@ export function AuthFormClient({ mode, nextPath }: AuthFormClientProps) {
                   className="mt-0.5 h-5 w-5 shrink-0 accent-indigo-500"
                 />
                 <span className="text-xs leading-relaxed text-text-muted">
-                  I confirm I will only upload material I have the right to use for
-                  personal study. Your files stay private and are processed by an
-                  external AI provider to create lessons.
+                  I am 18 or older and confirm I will only upload material I have the right
+                  to use for personal study. Extracted study text and scanned page images
+                  are sent to Google Gemini to build lessons; see our{" "}
+                  <Link href="/privacy" className="text-accent underline underline-offset-2">
+                    Privacy Policy
+                  </Link>
+                  .
                 </span>
               </label>
             </>

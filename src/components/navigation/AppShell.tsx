@@ -47,6 +47,12 @@ export function AppShell({
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pb-24">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-accent-fg"
+      >
+        Skip to main content
+      </a>
       <header className="sticky top-0 z-20 border-b border-border bg-bg/95 px-4 py-3 backdrop-blur">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -54,17 +60,17 @@ export function AppShell({
               <Link
                 href={backHref}
                 aria-label={backLabel}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border bg-surface-elevated text-text hover:border-accent/60"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border bg-surface-elevated text-text hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                <ArrowLeft className="h-5 w-5" />
+                <ArrowLeft className="h-5 w-5" aria-hidden="true" />
               </Link>
             ) : (
               <Link
                 href="/"
                 aria-label="PadhaDo home"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                <BookOpen className="h-5 w-5" />
+                <BookOpen className="h-5 w-5" aria-hidden="true" />
               </Link>
             )}
             <div className="min-w-0">
@@ -100,7 +106,9 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex-1 px-4 py-4">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-4 focus:outline-none">
+        {children}
+      </main>
 
       {/* Mobile Bottom Navigation */}
       <nav
@@ -118,13 +126,14 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition-colors ${
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                   active
                     ? "bg-accent/15 text-accent"
                     : "text-text-muted hover:text-text"
                 }`}
               >
-                <Icon className="h-5 w-5" />
+                <Icon className="h-5 w-5" aria-hidden="true" />
                 <span>{item.label}</span>
               </Link>
             );

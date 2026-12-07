@@ -49,7 +49,9 @@ export const aiQuizOutputSchema = z.object({
         options: z.array(z.string().trim().min(1).max(250)).length(4),
         correctIndex: z.number().int().min(0).max(3),
         explanation: z.string().trim().min(5).max(500),
-        sourceLabel: z.string().trim().min(1).max(160),
+        citedChunkIndex: z.number().int().min(-1).max(50).optional().default(-1),
+        // Accepted only for model schema compatibility; server discards model-supplied source strings
+        sourceLabel: z.string().trim().max(160).optional(),
       })
     )
     .min(3)
@@ -60,6 +62,7 @@ export const quizAttemptSchema = z.object({
   subjectId: firestoreIdSchema,
   quizId: firestoreIdSchema,
   answers: z.array(z.number().int().min(0).max(3)).min(1).max(10),
+  idempotencyKey: z.string().trim().min(1).max(128).optional(),
 });
 
 export const deleteAccountSchema = z.object({

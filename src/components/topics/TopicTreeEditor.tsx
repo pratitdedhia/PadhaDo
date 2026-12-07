@@ -265,7 +265,7 @@ export function TopicTreeEditor({
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder={`New ${addingParent.level} title`}
-            className="min-h-[44px] flex-1 rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+            className="min-h-[44px] flex-1 rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
           <button
             type="submit"

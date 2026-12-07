@@ -23,6 +23,11 @@ import {
   getCatchErrorMessage,
   getResponseErrorMessage,
 } from "@/lib/client/api-error";
+import {
+  MAX_EXAM_YEAR,
+  MIN_EXAM_YEAR,
+  validateOptionalExamDate,
+} from "@/lib/validation/dates";
 
 export interface SubjectItem {
   id: string;
@@ -49,11 +54,13 @@ export function SubjectsHomeClient() {
   const [submitting, setSubmitting] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const subjectDialogRef = useRef<HTMLDivElement | null>(null);
   const closeSheet = useCallback(() => {
     setSheetOpen(false);
     setError(null);
+    setFormError(null);
   }, []);
   useModalAccessibility(sheetOpen, subjectDialogRef, closeSheet);
 
@@ -122,8 +129,16 @@ export function SubjectsHomeClient() {
 
   async function handleCreateSubject(e: React.FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
+    setFormError(null);
     setError(null);
+
+    const dateErr = validateOptionalExamDate(examDate);
+    if (dateErr) {
+      setFormError(dateErr);
+      return;
+    }
+
+    setSubmitting(true);
 
     try {
       const res = await authedFetch("/api/subjects", {
@@ -131,12 +146,13 @@ export function SubjectsHomeClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          examDate: examDate ? examDate : null,
+          examDate: examDate ? examDate.trim() : null,
         }),
       });
 
       if (!res.ok) {
-        setError(await getResponseErrorMessage(res, "Could not create subject."));
+        const msg = await getResponseErrorMessage(res, "Could not create subject.");
+        setFormError(msg);
         return;
       }
 
@@ -383,11 +399,26 @@ export function SubjectsHomeClient() {
                 <input
                   id="exam-date"
                   type="date"
+                  min={`${MIN_EXAM_YEAR}-01-01`}
+                  max={`${MAX_EXAM_YEAR}-12-31`}
                   value={examDate}
-                  onChange={(e) => setExamDate(e.target.value)}
+                  onChange={(e) => {
+                    setExamDate(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  aria-invalid={Boolean(formError)}
                   className="min-h-[48px] w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
               </div>
+
+              {formError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+                >
+                  {formError}
+                </p>
+              )}
 
               <button
                 type="submit"

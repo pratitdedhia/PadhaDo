@@ -1,20 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { FieldValue } from "firebase-admin/firestore";
 import { withApiErrorHandler } from "@/lib/security/api-error";
 import {
   isValidFirestoreId,
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   getEffectiveDailyCaps,
-  refundDailyQuota,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveDailyQuota,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { aiTopicOutlineSchema } from "@/lib/validation/phase2-3";
-import { sanitizePlainText } from "@/lib/security/sanitize";
 import { recomputeSubjectScoresAndInvalidateCaches } from "@/lib/analytics/recompute-server";
+import { persistGeneratedTopicsSafely } from "@/lib/topics/persist-topics";
 
 export const POST = withApiErrorHandler(async function POST(request: NextRequest) {
   const ctx = await requireAuthenticatedContext(request, {
@@ -69,17 +69,22 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     );
   }
 
+  const idempotencyKey =
+    request.headers.get("x-idempotency-key") ||
+    request.headers.get("idempotency-key") ||
+    undefined;
+
   const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
-  const quota = await checkDailyQuota(
+  const topicReservation = await reserveDailyQuota(
     ctx.user.uid,
     "lessonGenerations",
     1,
-    dailyCaps.lessonGenerations
+    dailyCaps.lessonGenerations,
+    { idempotencyKey }
   );
-  if (!quota.allowed) {
-    return NextResponse.json(
-      { error: "Daily AI lesson limit reached. Please try again tomorrow." },
-      { status: 429 }
+  if (!topicReservation.allowed) {
+    return quotaExceededResponse(
+      "Daily AI lesson limit reached. Limits reset at 00:00 UTC."
     );
   }
 
@@ -98,8 +103,6 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     )
     .join("\n\n---\n\n");
 
-  let chargedGeneration = false;
-
   try {
     const ai = getAIProvider();
     const outline = await ai.generateJSON({
@@ -115,81 +118,12 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       schema: aiTopicOutlineSchema,
     });
 
-    await consumeDailyQuota(
-      ctx.user.uid,
-      "lessonGenerations",
-      1,
-      dailyCaps.lessonGenerations
-    );
-    chargedGeneration = true;
+    const persistence = await persistGeneratedTopicsSafely({
+      db: ctx.db,
+      subjectRef,
+      outline,
+    });
 
-    // Replace previous outline & unlink stale question mappings before recompute
-    const [existingTopics, existingQuestions] = await Promise.all([
-      subjectRef.collection("topics").get(),
-      subjectRef.collection("questions").get(),
-    ]);
-
-    const batch = ctx.db.batch();
-    existingTopics.docs.forEach((d) => batch.delete(d.ref));
-    existingQuestions.docs.forEach((q) => batch.update(q.ref, { topicId: null }));
-
-    let order = 1;
-    const topicsCol = subjectRef.collection("topics");
-    for (const unit of outline.units) {
-      const unitRef = topicsCol.doc();
-      batch.set(unitRef, {
-        parentId: null,
-        level: "unit",
-        title: sanitizePlainText(unit.title, 180),
-        sortOrder: order++,
-        estimatedMinutes: 5,
-        importanceScore: 0,
-        frequency: 0,
-        totalMarks: 0,
-        yearsAppeared: [],
-        recencyScore: 0,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      for (const chapter of unit.chapters) {
-        const chapRef = topicsCol.doc();
-        batch.set(chapRef, {
-          parentId: unitRef.id,
-          level: "chapter",
-          title: sanitizePlainText(chapter.title, 180),
-          sortOrder: order++,
-          estimatedMinutes: 4,
-          importanceScore: 0,
-          frequency: 0,
-          totalMarks: 0,
-          yearsAppeared: [],
-          recencyScore: 0,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-
-        for (const topic of chapter.topics) {
-          const topicRef = topicsCol.doc();
-          batch.set(topicRef, {
-            parentId: chapRef.id,
-            level: "topic",
-            title: sanitizePlainText(topic.title, 180),
-            sortOrder: order++,
-            estimatedMinutes: topic.estimatedMinutes,
-            importanceScore: 0,
-            frequency: 0,
-            totalMarks: 0,
-            yearsAppeared: [],
-            recencyScore: 0,
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-        }
-      }
-    }
-
-    await batch.commit();
     await recomputeSubjectScoresAndInvalidateCaches({
       db: ctx.db,
       uid: ctx.user.uid,
@@ -197,13 +131,14 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       invalidateAllLessons: true,
     });
 
-    return NextResponse.json({ ok: true, unitsCreated: outline.units.length });
+    await commitQuotaReservation(topicReservation);
+    return NextResponse.json({
+      ok: true,
+      unitsCreated: outline.units.length,
+      preservedMappings: persistence.preservedMappings,
+    });
   } catch {
-    if (chargedGeneration) {
-      await refundDailyQuota(ctx.user.uid, "lessonGenerations", 1).catch(
-        () => undefined
-      );
-    }
+    await refundQuotaReservation(topicReservation).catch(() => undefined);
     return NextResponse.json(
       { error: "Could not build your topic map right now. Please try again." },
       { status: 500 }

@@ -24,12 +24,14 @@ export default function TermsPage() {
         </div>
 
         <section className="space-y-2">
-          <h2 className="text-base font-semibold">1. Personal Study Use &amp; Uploads</h2>
+          <h2 className="text-base font-semibold">1. Eligibility, Personal Study Use &amp; Uploads</h2>
           <p className="text-sm leading-relaxed text-text-muted">
-            PadhaDo is designed for personal study and exam revision. Upload only notes,
-            slides, and question papers that you created or have the right to use for personal
-            study. Do not upload unlawful material or someone else&apos;s private personal
-            information.
+            PadhaDo is intended for college and adult learners aged 18 or older. Upload
+            only notes, slides, and question papers that you created or have the right to
+            use for personal study. Do not upload unlawful material or someone else&apos;s
+            private personal information. When you process files or generate lessons,
+            extracted text excerpts and scanned page images are sent to Google Gemini to
+            create your syllabus and study cards.
           </p>
         </section>
 
@@ -74,10 +76,12 @@ export default function TermsPage() {
               that your notice is accurate.
             </li>
             <li>
-              <span className="font-medium text-text">Review &amp; removal:</span> Complete
-              notices are reviewed promptly (typically within 24–72 hours). Verified packs are
-              immediately taken down from the Public Library and all linked dashboards, while
-              students keep only their private study progress records.
+              <span className="font-medium text-text">Review &amp; removal:</span>{" "}
+              {config.contactSlaConfirmed
+                ? "Complete notices are reviewed promptly (typically within 24–72 hours)."
+                : "Verified reports submitted via the pack page (and monitored email once configured) are reviewed by moderators."}{" "}
+              Verified infringing packs are taken down from the Public Library and all
+              linked dashboards, while students keep only their private study progress records.
             </li>
             <li>
               <span className="font-medium text-text">Counter-notice:</span> If your pack was
@@ -108,12 +112,24 @@ export default function TermsPage() {
         <section className="space-y-2 border-t border-border pt-4">
           <h2 className="text-base font-semibold">5. Grievance Redressal &amp; Contact</h2>
           <p className="text-sm leading-relaxed text-text-muted">
-            Questions, moderation appeals, and legal grievances are handled by{" "}
-            {config.grievanceOfficerName ?? "our Grievance Officer"} — see{" "}
+            Questions, moderation appeals, and legal grievances are handled via{" "}
             <Link href="/contact" className="font-medium text-accent underline underline-offset-2">
               Contact &amp; Grievance Redressal
-            </Link>{" "}
-            for full details and turnaround timelines.
+            </Link>
+            {config.grievanceEmail ? (
+              <>
+                {" "}
+                ({config.grievanceOfficerName ?? "Grievance Officer"}:{" "}
+                <a
+                  href={`mailto:${config.grievanceEmail}`}
+                  className="font-medium text-accent underline underline-offset-2"
+                >
+                  {config.grievanceEmail}
+                </a>
+                )
+              </>
+            ) : null}
+            .
           </p>
         </section>
       </div>

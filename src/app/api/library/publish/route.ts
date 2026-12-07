@@ -3,9 +3,11 @@ import { FieldValue, type WriteBatch } from "firebase-admin/firestore";
 import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   DAILY_CAPS,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveDailyQuota,
 } from "@/lib/security/rate-limit";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import { commitChunkedBatch } from "@/lib/analytics/recompute-server";
@@ -63,18 +65,10 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
   }
 
   const data = parsed.data;
-  const dailyQuota = await checkDailyQuota(
-    ctx.user.uid,
-    "publishesCount",
-    1,
-    DAILY_CAPS.publishesCount
-  );
-  if (!dailyQuota.allowed) {
-    return NextResponse.json(
-      { error: "Daily publish limit reached (max 3 per day). Try again tomorrow." },
-      { status: 429 }
-    );
-  }
+  const idempotencyKey =
+    request.headers.get("x-idempotency-key") ||
+    request.headers.get("idempotency-key") ||
+    undefined;
 
   const userRef = ctx.db.collection("users").doc(ctx.user.uid);
   const subjectRef = userRef.collection("subjects").doc(data.subjectId);
@@ -308,11 +302,27 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     );
   }
 
+  const publishReservation = await reserveDailyQuota(
+    ctx.user.uid,
+    "publishesCount",
+    1,
+    DAILY_CAPS.publishesCount,
+    { idempotencyKey }
+  );
+  if (!publishReservation.allowed) {
+    return quotaExceededResponse(
+      "Daily publish limit reached (max 3 per day). Limits reset at 00:00 UTC."
+    );
+  }
+
   try {
     await commitChunkedBatch(ctx.db, snapshotOps);
   } catch {
-    // Clean up partially written staged version; leave previous live version intact
-    await deletePackVersionSnapshot(ctx.db, stagedVersionRef).catch(() => undefined);
+    // Clean up partially written staged version & refund reserved publish quota
+    await Promise.all([
+      deletePackVersionSnapshot(ctx.db, stagedVersionRef),
+      refundQuotaReservation(publishReservation),
+    ]).catch(() => undefined);
     return NextResponse.json(
       { error: "Could not finish publishing this pack version. Your previous version remains unchanged." },
       { status: 500 }
@@ -343,7 +353,15 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       }),
   ];
 
-  await commitChunkedBatch(ctx.db, pointerOps);
+  try {
+    await commitChunkedBatch(ctx.db, pointerOps);
+  } catch (err) {
+    await Promise.all([
+      deletePackVersionSnapshot(ctx.db, stagedVersionRef),
+      refundQuotaReservation(publishReservation),
+    ]).catch(() => undefined);
+    throw err;
+  }
 
   // Best-effort cleanup of the previous version AFTER the switch has succeeded
   if (!isNewPack && oldActiveVersion && oldActiveVersion !== nextVersion) {
@@ -352,12 +370,7 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       existingPackRef.collection("versions").doc(String(oldActiveVersion))
     ).catch(() => undefined);
   }
-  await consumeDailyQuota(
-    ctx.user.uid,
-    "publishesCount",
-    1,
-    DAILY_CAPS.publishesCount
-  );
+  await commitQuotaReservation(publishReservation);
 
   logSecurityEvent({
     event: "pack_publish",

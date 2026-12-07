@@ -29,6 +29,7 @@ import {
   getResponseErrorMessage,
 } from "@/lib/client/api-error";
 import { TopicTreeEditor } from "@/components/topics/TopicTreeEditor";
+import { handleTabListKeyDown } from "@/lib/client/tab-a11y";
 import { AnalysisExplainerCard } from "@/components/subjects/AnalysisExplainerCard";
 import { PublishPackModal } from "@/components/library/PublishPackModal";
 import {
@@ -462,7 +463,7 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
           }}
         />
 
-        <UsageMeter compact />
+        <UsageMeter compact showRulesSummary />
 
         <AnalysisExplainerCard />
 
@@ -483,64 +484,113 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
           <button
             type="button"
             role="tab"
+            id="subject-tab-ranking"
+            tabIndex={tab === "ranking" ? 0 : -1}
             aria-selected={tab === "ranking"}
+            aria-controls="subject-panel-ranking"
             onClick={() => setTab("ranking")}
-            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["ranking", "topics", "pyqs", "learn"] as const,
+                tab,
+                setTab
+              )
+            }
+            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               tab === "ranking"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
             }`}
           >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+            <BarChart3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Ranking</span>
           </button>
           <button
             type="button"
             role="tab"
+            id="subject-tab-topics"
+            tabIndex={tab === "topics" ? 0 : -1}
             aria-selected={tab === "topics"}
+            aria-controls="subject-panel-topics"
             onClick={() => setTab("topics")}
-            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["ranking", "topics", "pyqs", "learn"] as const,
+                tab,
+                setTab
+              )
+            }
+            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               tab === "topics"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
             }`}
           >
-            <Layers className="h-3.5 w-3.5 shrink-0" />
+            <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Topics</span>
           </button>
           <button
             type="button"
             role="tab"
+            id="subject-tab-pyqs"
+            tabIndex={tab === "pyqs" ? 0 : -1}
             aria-selected={tab === "pyqs"}
+            aria-controls="subject-panel-pyqs"
             onClick={() => setTab("pyqs")}
-            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["ranking", "topics", "pyqs", "learn"] as const,
+                tab,
+                setTab
+              )
+            }
+            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               tab === "pyqs"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
             }`}
           >
-            <FileText className="h-3.5 w-3.5 shrink-0" />
+            <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>PYQs ({questions.length})</span>
           </button>
           <button
             type="button"
             role="tab"
+            id="subject-tab-learn"
+            tabIndex={tab === "learn" ? 0 : -1}
             aria-selected={tab === "learn"}
+            aria-controls="subject-panel-learn"
             onClick={() => setTab("learn")}
-            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["ranking", "topics", "pyqs", "learn"] as const,
+                tab,
+                setTab
+              )
+            }
+            className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               tab === "learn"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
             }`}
           >
-            <Play className="h-3.5 w-3.5 shrink-0" />
+            <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Learn</span>
           </button>
         </div>
 
         {/* TAB 1: RANKING, CHART & URL FILTERS */}
         {tab === "ranking" && (
-          <div className="space-y-4">
+          <div
+            id="subject-panel-ranking"
+            role="tabpanel"
+            aria-labelledby="subject-tab-ranking"
+            className="space-y-4"
+          >
             {/* Formula Tooltip + Filter Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="relative flex items-center gap-1.5">
@@ -550,14 +600,14 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
                   onClick={() => setShowFormulaTip((v) => !v)}
                   aria-label="How importance score is calculated"
                   aria-expanded={showFormulaTip}
-                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-text-muted hover:text-text"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <Info className="h-4 w-4" />
+                  <Info className="h-4 w-4" aria-hidden="true" />
                 </button>
                 {showFormulaTip && (
                   <div
                     role="tooltip"
-                    className="absolute left-0 top-9 z-20 w-72 rounded-2xl border border-border bg-surface-elevated p-3 text-xs leading-relaxed text-text shadow-lg"
+                    className="absolute left-0 top-11 z-20 w-72 rounded-2xl border border-border bg-surface-elevated p-3 text-xs leading-relaxed text-text shadow-lg"
                   >
                     <p className="font-semibold">
                       Importance = how often it appears × marks × how recent
@@ -579,22 +629,22 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
                         filters.sort === "most_repeated" ? "importance" : "most_repeated",
                     })
                   }
-                  className={`inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-3 text-xs font-semibold ${
+                  className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                     filters.sort === "most_repeated"
                       ? "border-accent bg-accent/15 text-accent"
                       : "border-border bg-surface text-text-muted"
                   }`}
                 >
-                  <Flame className="h-3.5 w-3.5" />
+                  <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                   Most repeated
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowFilters((s) => !s)}
                   aria-expanded={showFilters}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-text"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <Filter className="h-3.5 w-3.5" />
+                  <Filter className="h-3.5 w-3.5" aria-hidden="true" />
                   Filters
                 </button>
               </div>
@@ -866,19 +916,30 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
 
         {/* TAB 2: EDITABLE TOPIC MAP */}
         {tab === "topics" && (
-          <TopicTreeEditor
-            subjectId={subject.id}
-            topics={topics}
-            totalFileCount={docs.length}
-            processedFileCount={readyCount}
-            authedFetch={authedFetch}
-            onRefresh={loadWorkspace}
-          />
+          <div
+            id="subject-panel-topics"
+            role="tabpanel"
+            aria-labelledby="subject-tab-topics"
+          >
+            <TopicTreeEditor
+              subjectId={subject.id}
+              topics={topics}
+              totalFileCount={docs.length}
+              processedFileCount={readyCount}
+              authedFetch={authedFetch}
+              onRefresh={loadWorkspace}
+            />
+          </div>
         )}
 
         {/* TAB 3: PYQ QUESTIONS & ONE-TAP REMAP */}
         {tab === "pyqs" && (
-          <div className="space-y-4">
+          <div
+            id="subject-panel-pyqs"
+            role="tabpanel"
+            aria-labelledby="subject-tab-pyqs"
+            className="space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface p-4">
               <div>
                 <h2 className="text-sm font-semibold">Past-Year Questions</h2>
@@ -1005,7 +1066,12 @@ export function SubjectOverviewClient({ subjectId }: { subjectId: string }) {
 
         {/* TAB 4: LEARN REELS & NIGHT-BEFORE-EXAM (inside each subject) */}
         {tab === "learn" && (
-          <div className="space-y-3">
+          <div
+            id="subject-panel-learn"
+            role="tabpanel"
+            aria-labelledby="subject-tab-learn"
+            className="space-y-3"
+          >
             <div className="rounded-3xl border border-border bg-surface p-6 text-center space-y-3">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 text-accent">
                 <Play className="h-6 w-6" />

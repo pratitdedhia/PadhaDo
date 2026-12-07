@@ -6,15 +6,18 @@ import {
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   getEffectiveDailyCaps,
-  refundDailyQuota,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveDailyQuota,
+  type QuotaReservation,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { chunkExtractedPages, type ExtractedPageInput } from "@/lib/ingestion/chunker";
 import { detectPaperYearFromText } from "@/lib/ingestion/year-detector";
 import { processBatchSchema } from "@/lib/validation/phase2-3";
+import { MAX_PROCESS_BATCH_BODY_BYTES } from "@/lib/ingestion/batch-limits";
 import { sanitizePlainText } from "@/lib/security/sanitize";
 import {
   commitChunkedBatch,
@@ -46,10 +49,40 @@ export const POST = withApiErrorHandler(async function POST(
     );
   }
 
+  const declaredLength = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_PROCESS_BATCH_BODY_BYTES) {
+    return NextResponse.json(
+      {
+        error:
+          "This upload batch is too large for a single request. Please retry with fewer scanned pages per batch.",
+        code: "PAYLOAD_TOO_LARGE",
+      },
+      { status: 413 }
+    );
+  }
+
+  let rawBody = "";
   let body: unknown;
 
   try {
-    body = await request.json();
+    rawBody = await request.text();
+  } catch {
+    return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+  }
+
+  if (Buffer.byteLength(rawBody, "utf8") > MAX_PROCESS_BATCH_BODY_BYTES) {
+    return NextResponse.json(
+      {
+        error:
+          "This upload batch is too large for a single request. Please retry with fewer scanned pages per batch.",
+        code: "PAYLOAD_TOO_LARGE",
+      },
+      { status: 413 }
+    );
+  }
+
+  try {
+    body = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
   }
@@ -97,8 +130,20 @@ export const POST = withApiErrorHandler(async function POST(
   const documentName = String(docData.originalName ?? "document");
   const documentKind = (docData.kind === "pyq" ? "pyq" : "notes") as "notes" | "pyq";
 
-  let chargedOcrPages = 0;
-  let chargedEmbeddingCalls = 0;
+  const idempotencyKey =
+    request.headers.get("x-idempotency-key") ||
+    request.headers.get("idempotency-key") ||
+    undefined;
+
+  const ocrNeededCount = pages.reduce((acc, p) => {
+    const clean = sanitizePlainText(p.text, 40000);
+    return clean.replace(/\s+/g, "").length < 25 && p.ocrImageBase64 && p.ocrMimeType
+      ? acc + 1
+      : acc;
+  }, 0);
+
+  let ocrReservation: QuotaReservation | null = null;
+  let embedReservation: QuotaReservation | null = null;
 
   try {
     // On first batch, clear any prior chunks from an earlier interrupted run
@@ -120,24 +165,26 @@ export const POST = withApiErrorHandler(async function POST(
       });
     }
 
+    if (ocrNeededCount > 0) {
+      ocrReservation = await reserveDailyQuota(
+        ctx.user.uid,
+        "ocrPages",
+        ocrNeededCount,
+        dailyCaps.ocrPages,
+        { idempotencyKey: idempotencyKey ? `${idempotencyKey}:ocr` : undefined }
+      );
+      if (!ocrReservation.allowed) {
+        throw new Error("DAILY_OCR_LIMIT");
+      }
+    }
+
     const ai = getAIProvider();
     const resolvedPages: ExtractedPageInput[] = [];
 
     for (const p of pages) {
       let pageText = sanitizePlainText(p.text, 40000);
       if (pageText.replace(/\s+/g, "").length < 25 && p.ocrImageBase64 && p.ocrMimeType) {
-        const quota = await checkDailyQuota(
-          ctx.user.uid,
-          "ocrPages",
-          1,
-          dailyCaps.ocrPages
-        );
-        if (!quota.allowed) {
-          throw new Error("DAILY_OCR_LIMIT");
-        }
         const ocrText = await ai.ocrImage(p.ocrImageBase64, p.ocrMimeType);
-        await consumeDailyQuota(ctx.user.uid, "ocrPages", 1, dailyCaps.ocrPages);
-        chargedOcrPages += 1;
         pageText = sanitizePlainText(ocrText, 40000);
       }
       if (pageText.length > 0) {
@@ -153,23 +200,17 @@ export const POST = withApiErrorHandler(async function POST(
     let vectors: number[][] = [];
 
     if (chunks.length > 0) {
-      const quota = await checkDailyQuota(
+      embedReservation = await reserveDailyQuota(
         ctx.user.uid,
         "embeddingCalls",
         1,
-        dailyCaps.embeddingCalls
+        dailyCaps.embeddingCalls,
+        { idempotencyKey: idempotencyKey ? `${idempotencyKey}:embed` : undefined }
       );
-      if (!quota.allowed) {
+      if (!embedReservation.allowed) {
         throw new Error("DAILY_EMBEDDING_LIMIT");
       }
       vectors = await ai.embedText(chunks.map((c) => c.text));
-      await consumeDailyQuota(
-        ctx.user.uid,
-        "embeddingCalls",
-        1,
-        dailyCaps.embeddingCalls
-      );
-      chargedEmbeddingCalls += 1;
     }
 
     let detectedPaperYear: number | null =
@@ -239,6 +280,11 @@ export const POST = withApiErrorHandler(async function POST(
 
     await writeBatch.commit();
 
+    await Promise.all([
+      commitQuotaReservation(ocrReservation),
+      commitQuotaReservation(embedReservation),
+    ]);
+
     if (isFinalBatch && documentKind === "notes") {
       await invalidateSubjectStudyCaches({
         db: ctx.db,
@@ -257,15 +303,15 @@ export const POST = withApiErrorHandler(async function POST(
     });
   } catch (err) {
     await Promise.all([
-      refundDailyQuota(ctx.user.uid, "ocrPages", chargedOcrPages),
-      refundDailyQuota(ctx.user.uid, "embeddingCalls", chargedEmbeddingCalls),
+      refundQuotaReservation(ocrReservation),
+      refundQuotaReservation(embedReservation),
     ]).catch(() => undefined);
 
     const isQuotaError =
       err instanceof Error &&
       (err.message === "DAILY_OCR_LIMIT" || err.message === "DAILY_EMBEDDING_LIMIT");
     const publicError = isQuotaError
-      ? "Daily processing limit reached for your account. Please try again tomorrow."
+      ? "Daily processing limit reached for your account. Limits reset at 00:00 UTC."
       : "Could not finish reading this file. Tap Retry to try again.";
 
     await Promise.all([
@@ -282,11 +328,11 @@ export const POST = withApiErrorHandler(async function POST(
         },
         { merge: true }
       ),
-    ]);
+    ]).catch(() => undefined);
 
-    return NextResponse.json(
-      { error: publicError },
-      { status: isQuotaError ? 429 : 500 }
-    );
+    if (isQuotaError) {
+      return quotaExceededResponse(publicError);
+    }
+    return NextResponse.json({ error: publicError }, { status: 500 });
   }
 }, "/api/documents/[id]/process-batch");

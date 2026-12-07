@@ -22,16 +22,33 @@ service cloud.firestore {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId)
         && (!('streakCount' in request.resource.data) || request.resource.data.streakCount == 0)
-        && (!('lastStudyDate' in request.resource.data) || request.resource.data.lastStudyDate == null);
+        && (!('lastStudyDate' in request.resource.data) || request.resource.data.lastStudyDate == null)
+        && (!('rightsAcceptedAt' in request.resource.data) || request.resource.data.rightsAcceptedAt == null)
+        && !('rightsVersion' in request.resource.data)
+        && !('deletionState' in request.resource.data)
+        && !('deletedAt' in request.resource.data);
       allow update: if isOwner(userId)
         && !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['streakCount', 'lastStudyDate', 'createdAt']);
+          .hasAny([
+            'streakCount',
+            'lastStudyDate',
+            'createdAt',
+            'rightsAcceptedAt',
+            'rightsVersion',
+            'deletionState',
+            'deletedAt',
+            'email'
+          ]);
       allow delete: if false; // Full account deletion runs via server Admin SDK
 
-      // Daily usage & quota counters are strictly server-controlled
+      // Daily usage & quota counters + reservation receipts are strictly server-controlled
       match /usage/{dateId} {
         allow read: if isOwner(userId);
         allow write: if false;
+
+        match /reservations/{reservationId} {
+          allow read, write: if false;
+        }
       }
 
       // Server-tracked index of user-published library packs
@@ -49,7 +66,8 @@ service cloud.firestore {
           && !('packId' in request.resource.data)
           && !('packLicense' in request.resource.data)
           && !('packVersion' in request.resource.data)
-          && !('linkedAt' in request.resource.data);
+          && !('linkedAt' in request.resource.data)
+          && !('publishedPackId' in request.resource.data);
         allow update: if isOwner(userId)
           && isNonEmptyString(request.resource.data.name, 80)
           && !request.resource.data.diff(resource.data).affectedKeys()
@@ -60,7 +78,8 @@ service cloud.firestore {
               'packId',
               'packLicense',
               'packVersion',
-              'linkedAt'
+              'linkedAt',
+              'publishedPackId'
             ]);
         allow delete: if isOwner(userId);
 

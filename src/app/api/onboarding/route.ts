@@ -74,6 +74,9 @@ export const PATCH = withApiErrorHandler(async function PATCH(request: NextReque
     );
   }
 
+  const userRef = ctx.db.collection("users").doc(ctx.user.uid);
+  const existingSnap = await userRef.get();
+
   const updatePayload: Record<string, unknown> = {
     updatedAt: FieldValue.serverTimestamp(),
   };
@@ -81,17 +84,18 @@ export const PATCH = withApiErrorHandler(async function PATCH(request: NextReque
   if (parsed.data.onboardingCompleted !== undefined) {
     updatePayload.onboardingCompleted = parsed.data.onboardingCompleted;
   }
-  if (parsed.data.rightsAccepted === true) {
+  if (
+    parsed.data.rightsAccepted === true &&
+    !existingSnap.data()?.rightsAcceptedAt
+  ) {
     updatePayload.rightsAcceptedAt = FieldValue.serverTimestamp();
+    updatePayload.rightsVersion = "2026-12-07";
   }
   if (parsed.data.displayName) {
     updatePayload.displayName = sanitizePlainText(parsed.data.displayName, 60);
   }
 
-  await ctx.db
-    .collection("users")
-    .doc(ctx.user.uid)
-    .set(updatePayload, { merge: true });
+  await userRef.set(updatePayload, { merge: true });
 
   return NextResponse.json({ ok: true });
 }, "/api/onboarding");

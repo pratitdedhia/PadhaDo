@@ -6,10 +6,12 @@ import {
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   getEffectiveDailyCaps,
-  refundDailyQuota,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveDailyQuota,
+  type QuotaReservation,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { searchSubjectChunks, VectorIndexNotReadyError } from "@/lib/vector/search";
@@ -115,9 +117,24 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
   let mappingFailed = false;
   let mappingSkipped = false;
   const warnings: string[] = [];
-  let chargedGenerations = 0;
-  let chargedEmbeddings = 0;
+  const uncommittedReservations: QuotaReservation[] = [];
   const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
+
+  async function refundAllUncommitted() {
+    if (uncommittedReservations.length === 0) return;
+    await Promise.all(
+      uncommittedReservations.map((r) => refundQuotaReservation(r))
+    ).catch(() => undefined);
+    uncommittedReservations.length = 0;
+  }
+
+  async function commitPaperReservations(list: QuotaReservation[]) {
+    await Promise.all(list.map((r) => commitQuotaReservation(r)));
+    for (const r of list) {
+      const idx = uncommittedReservations.indexOf(r);
+      if (idx >= 0) uncommittedReservations.splice(idx, 1);
+    }
+  }
 
   try {
     for (const pyqDoc of readyPyqDocs) {
@@ -143,21 +160,24 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       const segments = segmentPyqText(fullPaperText);
       const rawQuestions: ExtractedPyqQuestion[] = [];
       let extractedPaperYear: number | null = null;
+      const paperReservations: QuotaReservation[] = [];
 
       for (let segIdx = 0; segIdx < segments.length; segIdx++) {
         const segText = segments[segIdx];
-        const qQuota = await checkDailyQuota(
+        const qQuota = await reserveDailyQuota(
           ctx.user.uid,
           "lessonGenerations",
           1,
           dailyCaps.lessonGenerations
         );
         if (!qQuota.allowed) {
-          return NextResponse.json(
-            { error: "Daily AI study limit reached. Please try again tomorrow." },
-            { status: 429 }
+          await refundAllUncommitted();
+          return quotaExceededResponse(
+            "Daily AI study limit reached. Limits reset at 00:00 UTC."
           );
         }
+        paperReservations.push(qQuota);
+        uncommittedReservations.push(qQuota);
 
         const extracted = await ai.generateJSON({
           systemInstruction:
@@ -171,13 +191,6 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
           schema: aiExtractedPyqSchema,
         });
 
-        await consumeDailyQuota(
-          ctx.user.uid,
-          "lessonGenerations",
-          1,
-          dailyCaps.lessonGenerations
-        );
-        chargedGenerations += 1;
         totalSegmentsProcessed += 1;
 
         if (extractedPaperYear === null && typeof extracted.paperYear === "number") {
@@ -221,28 +234,23 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       });
 
       if (extractedQuestions.length > 0) {
-        const embedQuota = await checkDailyQuota(
+        const embedQuota = await reserveDailyQuota(
           ctx.user.uid,
           "embeddingCalls",
           1,
           dailyCaps.embeddingCalls
         );
         if (!embedQuota.allowed) {
-          return NextResponse.json(
-            { error: "Daily indexing limit reached. Please try again tomorrow." },
-            { status: 429 }
+          await refundAllUncommitted();
+          return quotaExceededResponse(
+            "Daily indexing limit reached. Limits reset at 00:00 UTC."
           );
         }
+        paperReservations.push(embedQuota);
+        uncommittedReservations.push(embedQuota);
 
         const qTexts = extractedQuestions.map((q) => q.questionText);
         const qVectors = await ai.embedText(qTexts);
-        await consumeDailyQuota(
-          ctx.user.uid,
-          "embeddingCalls",
-          1,
-          dailyCaps.embeddingCalls
-        );
-        chargedEmbeddings += 1;
 
         // Vector search per question in parallel (strictly scoped to this user's subject)
         const hintsPerQuestion = await Promise.all(
@@ -275,21 +283,24 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
             `Topic mapping was skipped for "${paperTitle}" because no syllabus topics exist yet.`
           );
         } else {
-          const mQuota = await checkDailyQuota(
-            ctx.user.uid,
-            "lessonGenerations",
-            1,
-            dailyCaps.lessonGenerations
-          );
-          if (!mQuota.allowed) {
-            mappingSkipped = true;
-            warnings.push(
-              `Topic mapping was skipped for "${paperTitle}" because your daily AI limit was reached.`
-            );
-          } else {
-            try {
-              const MATCH_SLICE = 25;
-              for (let start = 0; start < extractedQuestions.length; start += MATCH_SLICE) {
+          try {
+            const MATCH_SLICE = 25;
+            for (let start = 0; start < extractedQuestions.length; start += MATCH_SLICE) {
+              const mQuota = await reserveDailyQuota(
+                ctx.user.uid,
+                "lessonGenerations",
+                1,
+                dailyCaps.lessonGenerations
+              );
+              if (!mQuota.allowed) {
+                mappingSkipped = true;
+                warnings.push(
+                  `Topic mapping was skipped for "${paperTitle}" because your daily AI limit was reached.`
+                );
+                break;
+              }
+              let sliceCommittedOrFailed = false;
+              try {
                 const slice = extractedQuestions.slice(start, start + MATCH_SLICE);
                 const questionListPrompt = slice
                   .map((q, localIdx) => {
@@ -313,13 +324,9 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
                   maxRetries: 1,
                 });
 
-                await consumeDailyQuota(
-                  ctx.user.uid,
-                  "lessonGenerations",
-                  1,
-                  dailyCaps.lessonGenerations
-                );
-                chargedGenerations += 1;
+                paperReservations.push(mQuota);
+                uncommittedReservations.push(mQuota);
+                sliceCommittedOrFailed = true;
 
                 for (const m of batchMatches.matches) {
                   const validId =
@@ -329,13 +336,17 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
                     confidence: validId ? Number(m.confidence.toFixed(2)) : 0,
                   });
                 }
+              } finally {
+                if (!sliceCommittedOrFailed) {
+                  await refundQuotaReservation(mQuota).catch(() => undefined);
+                }
               }
-            } catch {
-              mappingFailed = true;
-              warnings.push(
-                `Topic mapping could not finish for "${paperTitle}". Unmapped questions were saved so you can assign them manually.`
-              );
             }
+          } catch {
+            mappingFailed = true;
+            warnings.push(
+              `Topic mapping could not finish for "${paperTitle}". Unmapped questions were saved so you can assign them manually.`
+            );
           }
         }
 
@@ -365,6 +376,7 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       }
 
       await commitChunkedBatch(ctx.db, writeOps);
+      await commitPaperReservations(paperReservations);
     }
 
     await recomputeSubjectScoresAndInvalidateCaches({
@@ -387,10 +399,7 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       warning: warnings.length > 0 ? warnings.join(" ") : null,
     });
   } catch (err) {
-    await Promise.all([
-      refundDailyQuota(ctx.user.uid, "lessonGenerations", chargedGenerations),
-      refundDailyQuota(ctx.user.uid, "embeddingCalls", chargedEmbeddings),
-    ]).catch(() => undefined);
+    await refundAllUncommitted();
 
     if (err instanceof VectorIndexNotReadyError) {
       return NextResponse.json({ error: err.publicMessage }, { status: 503 });

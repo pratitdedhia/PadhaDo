@@ -29,12 +29,15 @@ export default function PrivacyPage() {
         </div>
 
         <section className="space-y-2">
-          <h2 className="text-base font-semibold">1. Private Study Workspace by Default</h2>
+          <h2 className="text-base font-semibold">1. Eligibility &amp; Private Study Workspace</h2>
           <p className="text-sm leading-relaxed text-text-muted">
-            Your uploaded notes, question papers, topic maps, and study progress belong to
-            your account and remain strictly private unless you explicitly publish a study pack
-            to the Public Library. {config.operatorName} never sells your data or trains AI
-            models on your files.
+            PadhaDo is intended for college and university students aged 18 or older. If
+            you are under 18 or located in regions with additional AI-provider eligibility
+            restrictions (such as the EEA, Switzerland, or the UK), please check your
+            institution or guardian guidance before uploading material. Your uploaded
+            notes, question papers, topic maps, and study progress belong to your account
+            and remain strictly private unless you explicitly publish a study pack to the
+            Public Library. {config.operatorName} never sells your personal data.
           </p>
         </section>
 
@@ -51,12 +54,17 @@ export default function PrivacyPage() {
         </section>
 
         <section className="space-y-2">
-          <h2 className="text-base font-semibold">3. AI Processing &amp; Storage</h2>
+          <h2 className="text-base font-semibold">3. AI Processing (Google Gemini) &amp; Storage</h2>
           <p className="text-sm leading-relaxed text-text-muted">
-            When you upload material or generate lessons and quizzes, only the extracted study
-            text needed for the request is sent to our AI provider solely to build your syllabus
-            topics, grounded lessons, and practice quizzes. Offline lesson caches saved on your
-            device are automatically cleared when you sign out or delete your account.
+            PadhaDo sends extracted study text (from notes and past-year papers), lesson/quiz
+            search queries, and rendered images of scanned pages or photos needing text
+            recognition to Google&apos;s Gemini API solely to build syllabus outlines,
+            grounded lessons, and practice quizzes. Raw PDF/DOCX/PPTX files are not stored
+            long-term on our servers—only extracted study text sections needed for your
+            lessons are kept. Under Google&apos;s Gemini API Paid Services terms (required
+            for production operation here), prompts, uploaded excerpts/images, and responses
+            are not used to train or improve Google AI models. Offline lesson caches saved
+            on your device are automatically cleared when you sign out or delete your account.
           </p>
         </section>
 
@@ -91,9 +99,18 @@ export default function PrivacyPage() {
                 >
                   {config.grievanceEmail}
                 </a>
+                .
+                {config.contactSlaConfirmed
+                  ? " Valid grievances submitted to our monitored inbox are acknowledged within 48 hours and addressed within 15 days."
+                  : ""}
               </>
-            ) : null}
-            . Valid grievances are acknowledged within 48 hours and resolved within 15 days.
+            ) : (
+              <>
+                . Direct grievance inbox details have not been published for this
+                deployment yet; signed-in account export and deletion tools remain
+                available immediately in Settings.
+              </>
+            )}
           </p>
         </section>
       </div>

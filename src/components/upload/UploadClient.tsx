@@ -22,6 +22,8 @@ import { AppShell } from "@/components/navigation/AppShell";
 import { UsageMeter } from "@/components/ui/UsageMeter";
 import { AnalysisExplainerCard } from "@/components/subjects/AnalysisExplainerCard";
 import { extractFileInBrowser } from "@/lib/ingestion/client-extract";
+import { buildUploadPageBatches } from "@/lib/ingestion/batch-limits";
+import { handleTabListKeyDown } from "@/lib/client/tab-a11y";
 import {
   getCatchErrorMessage,
   getResponseErrorMessage,
@@ -60,7 +62,6 @@ export interface DocumentItem {
 
 const MAX_MB = Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024));
 const MAX_FILES = MAX_FILES_PER_SUBJECT;
-const PAGES_PER_BATCH = 4;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -114,6 +115,14 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
   const retryInputRef = useRef<HTMLInputElement>(null);
   const fileCacheRef = useRef<Map<string, File>>(new Map());
   const retryTargetRef = useRef<DocumentItem | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [subjectName, setSubjectName] = useState("");
@@ -220,7 +229,16 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     return <PageSkeleton />;
   }
 
-  async function runExtractionBatches(doc: DocumentItem, file: File) {
+  function cancelActiveUpload() {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+  }
+
+  async function runExtractionBatches(
+    doc: DocumentItem,
+    file: File,
+    signal?: AbortSignal
+  ) {
     setDocuments((prev) =>
       prev.map((d) =>
         d.id === doc.id ? { ...d, status: "processing", errorMessage: null } : d
@@ -229,20 +247,25 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     setProgressMap((prev) => ({ ...prev, [doc.id]: 5 }));
 
     try {
-      const pages = await extractFileInBrowser(file, doc.mimeType);
+      const pages = await extractFileInBrowser(file, doc.mimeType, { signal });
       const totalPages = Math.max(1, pages.length);
-      const totalBatches = Math.max(1, Math.ceil(totalPages / PAGES_PER_BATCH));
+      const batches = buildUploadPageBatches(pages);
+      const totalBatches = Math.max(1, batches.length);
       let chunkOffset = 0;
 
       let detectedYear: number | null = doc.paperYear ?? null;
 
       for (let b = 0; b < totalBatches; b++) {
-        const slice = pages.slice(b * PAGES_PER_BATCH, (b + 1) * PAGES_PER_BATCH);
+        if (signal?.aborted) {
+          throw new DOMException("File upload cancelled.", "AbortError");
+        }
+        const slice = batches[b];
         const isFinalBatch = b === totalBatches - 1;
 
         const res = await authedFetch(`/api/documents/${doc.id}/process-batch`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal,
           body: JSON.stringify({
             subjectId,
             batchIndex: b,
@@ -285,8 +308,14 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
       setSuccessMsg(`"${doc.originalName}" is ready for topic mapping.`);
       window.dispatchEvent(new Event("padhado-usage-updated"));
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Could not read this file. Tap Retry.";
+      const cancelled =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      const msg = cancelled
+        ? "Processing cancelled. Tap Retry when ready to resume."
+        : err instanceof Error
+          ? err.message
+          : "Could not read this file. Tap Retry.";
       setDocuments((prev) =>
         prev.map((d) =>
           d.id === doc.id ? { ...d, status: "failed", errorMessage: msg } : d
@@ -370,12 +399,18 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
       });
     }
 
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
     setUploading(true);
     try {
       for (const item of validatedUploads) {
+        if (controller.signal.aborted) break;
         const res = await authedFetch("/api/documents", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             subjectId,
             kind,
@@ -400,11 +435,21 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
         fileCacheRef.current.set(doc.id, item.file);
         setDocuments((prev) => [doc, ...prev]);
         window.dispatchEvent(new Event("padhado-usage-updated"));
-        await runExtractionBatches(doc, item.file);
+        await runExtractionBatches(doc, item.file, controller.signal);
       }
     } catch (err) {
-      setError(getCatchErrorMessage(err, "uploading files"));
+      const cancelled =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      setError(
+        cancelled
+          ? "Upload cancelled."
+          : getCatchErrorMessage(err, "uploading files")
+      );
     } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
       setUploading(false);
     }
   }
@@ -419,7 +464,16 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     setError(null);
     const cached = fileCacheRef.current.get(doc.id);
     if (cached) {
-      await runExtractionBatches(doc, cached);
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+      setUploading(true);
+      try {
+        await runExtractionBatches(doc, cached, controller.signal);
+      } finally {
+        if (activeAbortRef.current === controller) activeAbortRef.current = null;
+        setUploading(false);
+      }
       return;
     }
     retryTargetRef.current = doc;
@@ -433,7 +487,16 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     retryTargetRef.current = null;
     if (!file || !targetDoc) return;
     fileCacheRef.current.set(targetDoc.id, file);
-    await runExtractionBatches(targetDoc, file);
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    setUploading(true);
+    try {
+      await runExtractionBatches(targetDoc, file, controller.signal);
+    } finally {
+      if (activeAbortRef.current === controller) activeAbortRef.current = null;
+      setUploading(false);
+    }
   }
 
   async function handleDelete(docId: string, name: string) {
@@ -483,14 +546,24 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
             type="button"
             role="tab"
             id="tab-notes"
+            tabIndex={kind === "notes" ? 0 : -1}
             aria-controls="panel-uploads"
             aria-selected={kind === "notes"}
             onClick={() => {
+              cancelActiveUpload();
               setKind("notes");
               setError(null);
               setSuccessMsg(null);
             }}
-            className={`min-h-[44px] rounded-xl px-2 text-sm font-semibold transition-colors ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(e, ["notes", "pyq"] as const, kind, (next) => {
+                cancelActiveUpload();
+                setKind(next);
+                setError(null);
+                setSuccessMsg(null);
+              })
+            }
+            className={`min-h-[44px] rounded-xl px-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               kind === "notes"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
@@ -502,14 +575,24 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
             type="button"
             role="tab"
             id="tab-pyq"
+            tabIndex={kind === "pyq" ? 0 : -1}
             aria-controls="panel-uploads"
             aria-selected={kind === "pyq"}
             onClick={() => {
+              cancelActiveUpload();
               setKind("pyq");
               setError(null);
               setSuccessMsg(null);
             }}
-            className={`min-h-[44px] rounded-xl px-2 text-sm font-semibold transition-colors ${
+            onKeyDown={(e) =>
+              handleTabListKeyDown(e, ["notes", "pyq"] as const, kind, (next) => {
+                cancelActiveUpload();
+                setKind(next);
+                setError(null);
+                setSuccessMsg(null);
+              })
+            }
+            className={`min-h-[44px] rounded-xl px-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               kind === "pyq"
                 ? "bg-accent text-accent-fg"
                 : "text-text-muted hover:text-text"
@@ -523,8 +606,9 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
           <div className="flex items-center gap-2 rounded-2xl border border-border bg-surface/70 px-3.5 py-2.5 text-xs text-text-muted">
             <ShieldCheck className="h-4 w-4 shrink-0 text-accent" />
             <span>
-              Private to your account • Processed by an external AI provider • Upload only
-              material you have the right to use
+              Private to your account • Extracted text &amp; scanned page images are sent
+              to Google Gemini to build your study tools • Upload only material you have
+              the right to use
             </span>
           </div>
         ) : (
@@ -535,8 +619,9 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
                 <p className="font-semibold text-text">One-time upload confirmation</p>
                 <p className="mt-1">
                   Your files stay private to your account unless you choose to publish a
-                  pack, and are never used to train AI models. Uploaded files are processed
-                  by an external AI provider to build your lessons.
+                  pack. Extracted text and scanned page images (when OCR is needed) are
+                  sent to Google Gemini under our configured API terms solely to build
+                  your syllabus and lessons. PadhaDo is intended for students aged 18+.
                 </p>
               </div>
             </div>
@@ -646,32 +731,43 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
               ? `Drop past-year question papers here (PDF or image, up to ${MAX_MB} MB each)`
               : `Drop notes, slides, or PDFs here (PDF, Word, Slides, or image, up to ${MAX_MB} MB each)`}
           </p>
-          <button
-            type="button"
-            disabled={uploading || documents.length >= MAX_FILES || dailyUploadsAtLimit}
-            onClick={() => {
-              if (!rightsAcceptedOnAccount && !rightsConfirmed) {
-                setError(
-                  "Please tick the one-time confirmation box above before uploading."
-                );
-                return;
-              }
-              fileInputRef.current?.click();
-            }}
-            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 text-base font-semibold text-accent-fg disabled:opacity-50"
-          >
-            {uploading ? (
-              <>
-                <Loader2 className="h-5 w-5 animate-spin" />
-                Uploading...
-              </>
-            ) : (
-              <>
-                <UploadCloud className="h-5 w-5" />
-                {kind === "pyq" ? "Choose PYQ Paper" : "Choose Study Material"}
-              </>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              disabled={uploading || documents.length >= MAX_FILES || dailyUploadsAtLimit}
+              onClick={() => {
+                if (!rightsAcceptedOnAccount && !rightsConfirmed) {
+                  setError(
+                    "Please tick the one-time confirmation box above before uploading."
+                  );
+                  return;
+                }
+                fileInputRef.current?.click();
+              }}
+              className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-accent px-5 text-base font-semibold text-accent-fg disabled:opacity-50"
+            >
+              {uploading ? (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  Uploading...
+                </>
+              ) : (
+                <>
+                  <UploadCloud className="h-5 w-5" aria-hidden="true" />
+                  {kind === "pyq" ? "Choose PYQ Paper" : "Choose Study Material"}
+                </>
+              )}
+            </button>
+            {uploading && (
+              <button
+                type="button"
+                onClick={cancelActiveUpload}
+                className="inline-flex min-h-[50px] items-center justify-center rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 text-sm font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+              >
+                Cancel processing
+              </button>
             )}
-          </button>
+          </div>
         </div>
 
         {pendingCount > 0 && !uploading && (

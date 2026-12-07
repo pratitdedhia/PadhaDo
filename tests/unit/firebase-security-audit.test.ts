@@ -6,7 +6,9 @@ import { EMBEDDING_DIMENSION } from "@/lib/ai/constants";
 const ROOT = path.resolve(__dirname, "../..");
 
 describe("Firebase Rules, Indexes & Secret Isolation Audit", () => {
-  const rulesText = fs.readFileSync(path.join(ROOT, "firestore.rules"), "utf8");
+  const rulesText = fs
+    .readFileSync(path.join(ROOT, "firestore.rules"), "utf8")
+    .replace(/\r\n/g, "\n");
   const indexesJson = JSON.parse(
     fs.readFileSync(path.join(ROOT, "firestore.indexes.json"), "utf8")
   );
@@ -22,7 +24,9 @@ describe("Firebase Rules, Indexes & Secret Isolation Audit", () => {
   });
 
   it("enforces default deny and strict users/{userId} ownership in firestore.rules", () => {
-    expect(rulesText).toContain("match /{document=**} {\n      allow read, write: if false;\n    }");
+    expect(rulesText).toMatch(
+      /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/
+    );
     expect(rulesText).toContain("request.auth != null");
     expect(rulesText).toContain("isSignedIn() && request.auth.uid == userId");
   });
@@ -44,6 +48,11 @@ describe("Firebase Rules, Indexes & Secret Isolation Audit", () => {
       expect(rulesText).toContain(`match /${col}/`);
     }
     expect(rulesText).toContain("'streakCount'");
+    expect(rulesText).toContain("'rightsAcceptedAt'");
+    expect(rulesText).toContain("'rightsVersion'");
+    expect(rulesText).toContain("'deletionState'");
+    expect(rulesText).toContain("'deletedAt'");
+    expect(rulesText).toContain("'publishedPackId'");
     expect(rulesText).toContain("'documentCount'");
     expect(rulesText).toContain("'leitnerBox'");
     expect(rulesText).toContain("'masteryPct'");

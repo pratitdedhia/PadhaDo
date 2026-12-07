@@ -347,7 +347,7 @@ export default function SettingsPage() {
                 value={deletePassword}
                 onChange={(e) => setDeletePassword(e.target.value)}
                 placeholder="Enter your current password to confirm"
-                className="min-h-[46px] w-full rounded-xl border border-rose-500/40 bg-bg px-3.5 text-sm text-text placeholder:text-text-muted focus:outline-none"
+                className="min-h-[46px] w-full rounded-xl border border-rose-500/40 bg-bg px-3.5 text-sm text-text placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             ) : (
               <p className="text-[11px] text-text-muted">
@@ -361,7 +361,7 @@ export default function SettingsPage() {
               value={deleteConfirm}
               onChange={(e) => setDeleteConfirm(e.target.value)}
               placeholder='Type "DELETE MY ACCOUNT" to confirm'
-              className="min-h-[46px] w-full rounded-xl border border-rose-500/40 bg-bg px-3.5 text-sm text-text placeholder:text-text-muted focus:outline-none"
+              className="min-h-[46px] w-full rounded-xl border border-rose-500/40 bg-bg px-3.5 text-sm text-text placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <button
               type="submit"

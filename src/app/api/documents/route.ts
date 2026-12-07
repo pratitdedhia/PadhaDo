@@ -6,9 +6,11 @@ import {
   requireAuthenticatedContext,
 } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   getEffectiveDailyCaps,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveDailyQuota,
 } from "@/lib/security/rate-limit";
 import { sanitizeDisplayFilename } from "@/lib/security/sanitize";
 import { uploadDocumentHeaderSchema } from "@/lib/validation/schemas";
@@ -171,6 +173,7 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     await userRef.set(
       {
         rightsAcceptedAt: FieldValue.serverTimestamp(),
+        rightsVersion: "2026-12-07",
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -198,20 +201,22 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     );
   }
 
-  // Check per-user daily upload quota before saving (charge only after success)
-  const quota = await checkDailyQuota(
+  const idempotencyKey =
+    request.headers.get("x-idempotency-key") ||
+    request.headers.get("idempotency-key") ||
+    undefined;
+
+  // Atomically reserve daily upload quota before saving (refunded if transaction fails)
+  const uploadReservation = await reserveDailyQuota(
     ctx.user.uid,
     "uploadsCount",
     1,
-    dailyCaps.uploadsCount
+    dailyCaps.uploadsCount,
+    { idempotencyKey }
   );
-  if (!quota.allowed) {
-    return NextResponse.json(
-      {
-        error:
-          "Daily upload limit reached for your account. Please try again tomorrow.",
-      },
-      { status: 429 }
+  if (!uploadReservation.allowed) {
+    return quotaExceededResponse(
+      "Daily upload limit reached for your account. Limits reset at 00:00 UTC."
     );
   }
 
@@ -261,13 +266,9 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       });
     });
 
-    await consumeDailyQuota(
-      ctx.user.uid,
-      "uploadsCount",
-      1,
-      dailyCaps.uploadsCount
-    );
+    await commitQuotaReservation(uploadReservation);
   } catch (err) {
+    await refundQuotaReservation(uploadReservation).catch(() => undefined);
     if (err instanceof Error && err.message === "FILE_LIMIT_EXCEEDED") {
       return NextResponse.json(
         {

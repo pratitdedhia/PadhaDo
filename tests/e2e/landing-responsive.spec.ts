@@ -141,4 +141,52 @@ test.describe("PadhaDo Landing Page Responsive & Accessibility Checks", () => {
     ).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Public Library" })).toBeVisible();
   });
+
+  test("keyboard-only accessibility, WAI-ARIA tabs, drawer Escape focus restore, and library sign-in gate", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+
+    // Skip link exists as first keyboard stop
+    await page.keyboard.press("Tab");
+    const skipLink = page.getByRole("link", { name: "Skip to main content" });
+    await expect(skipLink).toBeFocused();
+
+    // Mobile hamburger opens & Escape closes and restores focus to toggle button
+    const menuBtn = page.getByRole("button", { name: "Open menu" });
+    await menuBtn.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("navigation", { name: "Mobile navigation" })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("navigation", { name: "Mobile navigation" })
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
+
+    // WAI-ARIA tablist ArrowRight / ArrowLeft keyboard navigation in interactive sample demo
+    const lessonTab = page.getByRole("tab", { name: "Sample lesson" });
+    await lessonTab.scrollIntoViewIfNeeded();
+    await lessonTab.focus();
+    await page.keyboard.press("ArrowRight");
+    const quizTab = page.getByRole("tab", { name: /Sample quiz/i });
+    await expect(quizTab).toBeFocused();
+    await expect(quizTab).toHaveAttribute("aria-selected", "true");
+
+    // Touch targets >= 44px on FAQ & sample tabs
+    const quizTabBox = await quizTab.boundingBox();
+    expect(quizTabBox?.height).toBeGreaterThanOrEqual(44);
+
+    // Public Library shows helpful signed-out explanation instead of blind redirect
+    await page.goto("/library");
+    await expect(
+      page.getByRole("heading", { name: /Public Library requires sign-in/i })
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign in to browse" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Try interactive sample lesson without signing in/i })
+    ).toBeVisible();
+  });
 });

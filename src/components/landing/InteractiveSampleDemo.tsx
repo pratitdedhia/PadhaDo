@@ -16,6 +16,7 @@ import {
   DEMO_LESSON_CARDS,
   DEMO_QUIZ_QUESTIONS,
 } from "@/lib/demo/sample-lesson";
+import { handleTabListKeyDown } from "@/lib/client/tab-a11y";
 
 export function InteractiveSampleDemo({ isSignedIn }: { isSignedIn: boolean }) {
   const [mode, setMode] = useState<"lesson" | "quiz">("lesson");
@@ -77,10 +78,14 @@ export function InteractiveSampleDemo({ isSignedIn }: { isSignedIn: boolean }) {
               type="button"
               role="tab"
               id="demo-tab-lesson"
+              tabIndex={mode === "lesson" ? 0 : -1}
               aria-selected={mode === "lesson"}
               aria-controls="demo-panel-lesson"
               onClick={() => setMode("lesson")}
-              className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors sm:text-sm ${
+              onKeyDown={(e) =>
+                handleTabListKeyDown(e, ["lesson", "quiz"] as const, mode, setMode)
+              }
+              className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:text-sm ${
                 mode === "lesson"
                   ? "bg-accent text-accent-fg"
                   : "text-text-muted hover:text-text"
@@ -92,10 +97,14 @@ export function InteractiveSampleDemo({ isSignedIn }: { isSignedIn: boolean }) {
               type="button"
               role="tab"
               id="demo-tab-quiz"
+              tabIndex={mode === "quiz" ? 0 : -1}
               aria-selected={mode === "quiz"}
               aria-controls="demo-panel-quiz"
               onClick={() => setMode("quiz")}
-              className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors sm:text-sm ${
+              onKeyDown={(e) =>
+                handleTabListKeyDown(e, ["lesson", "quiz"] as const, mode, setMode)
+              }
+              className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:text-sm ${
                 mode === "quiz"
                   ? "bg-accent text-accent-fg"
                   : "text-text-muted hover:text-text"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -98,7 +98,7 @@ const FAQS = [
   },
   {
     q: "Which AI does PadhaDo use?",
-    a: "PadhaDo uses Google Gemini to create topic maps, short swipeable lessons, and practice quizzes directly from your own uploaded material. Your uploaded notes and papers are never used to train AI models.",
+    a: "PadhaDo uses Google Gemini to extract scanned page text, build syllabus topic maps, and generate short lessons and practice quizzes. Only extracted study text, prompts, and images of scanned pages are sent to Google Gemini. When PadhaDo is deployed on Google's Paid Services tier, Google does not use your prompts or uploads to train its models; PadhaDo is intended for college/adult learners aged 18+.",
   },
   {
     q: "How much can I upload?",
@@ -130,10 +130,29 @@ export function LandingPageClient() {
   const { user, loading } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   const isSignedIn = !loading && Boolean(user);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        requestAnimationFrame(() => menuBtnRef.current?.focus());
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
 
   return (
     <div className="min-h-dvh bg-bg text-text flex flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-accent-fg"
+      >
+        Skip to main content
+      </a>
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-border bg-bg/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -150,20 +169,26 @@ export function LandingPageClient() {
           {/* Desktop Center Links */}
           <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
             <a
+              href="#sample-demo"
+              className="text-sm font-medium text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Sample demo
+            </a>
+            <a
               href="#how-it-works"
-              className="text-sm font-medium text-text-muted hover:text-text"
+              className="text-sm font-medium text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               How it works
             </a>
             <a
               href="#features"
-              className="text-sm font-medium text-text-muted hover:text-text"
+              className="text-sm font-medium text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               Features
             </a>
             <a
               href="#faq"
-              className="text-sm font-medium text-text-muted hover:text-text"
+              className="text-sm font-medium text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               FAQ
             </a>
@@ -198,13 +223,15 @@ export function LandingPageClient() {
             )}
 
             <button
+              ref={menuBtnRef}
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
               aria-expanded={menuOpen}
+              aria-controls="mobile-primary-drawer"
               aria-label={menuOpen ? "Close menu" : "Open menu"}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-surface-elevated text-text md:hidden"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-surface-elevated text-text md:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-              {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              {menuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -212,10 +239,18 @@ export function LandingPageClient() {
         {/* Mobile Hamburger Drawer */}
         {menuOpen && (
           <nav
+            id="mobile-primary-drawer"
             aria-label="Mobile navigation"
             className="border-t border-border bg-surface px-4 py-3 md:hidden"
           >
             <div className="flex flex-col gap-1">
+              <a
+                href="#sample-demo"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-[44px] items-center rounded-xl px-3 text-sm font-medium text-text hover:bg-surface-elevated"
+              >
+                Sample demo
+              </a>
               <a
                 href="#how-it-works"
                 onClick={() => setMenuOpen(false)}
@@ -251,7 +286,7 @@ export function LandingPageClient() {
         )}
       </header>
 
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
         {/* a) Hero */}
         <section className="mx-auto max-w-6xl px-4 pt-10 pb-14 sm:px-6 md:py-16">
           <div className="grid items-center gap-10 md:grid-cols-12">
@@ -499,15 +534,17 @@ export function LandingPageClient() {
                   Your notes stay yours
                 </h2>
                 <p className="text-sm leading-relaxed text-text-muted">
-                  Everything you upload is private to your account unless you choose to
-                  publish a study pack to the Public Library, and is never used to train
-                  AI models. Publishing shares only a curated snapshot of your topics,
-                  questions, and optional note text—never your filenames, email, or scores.
+                  Everything you upload stays private to your account unless you choose to
+                  publish a study pack to the Public Library. Publishing shares only a
+                  curated snapshot of your topics, questions, and optional note text—never
+                  your filenames, email, or scores.
                 </p>
                 <p className="text-sm leading-relaxed text-text-muted">
-                  To turn your files into topic maps, lessons, and quizzes, your uploaded
-                  text is processed securely by an external AI provider. You stay in
-                  control and can export or permanently delete your data anytime.
+                  To turn your files into topic maps, lessons, and quizzes, extracted text
+                  and scanned page images are sent securely to Google Gemini under its
+                  configured Paid Services data-use tier (no model training on paid-tier
+                  traffic). PadhaDo is built for college/adult learners aged 18+, and you
+                  can export or permanently delete your data anytime.
                 </p>
                 <ul className="flex flex-wrap gap-4 pt-1 text-xs font-medium text-text">
                   <li className="inline-flex items-center gap-1.5">
@@ -590,10 +627,16 @@ export function LandingPageClient() {
             <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
               <Link
                 href={isSignedIn ? "/dashboard" : "/register"}
-                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-accent px-7 text-base font-semibold text-accent-fg hover:opacity-95"
+                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-accent px-7 text-base font-semibold text-accent-fg hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 {isSignedIn ? "Go to dashboard" : "Sign up free"}
-                <ArrowRight className="h-5 w-5" />
+                <ArrowRight className="h-5 w-5" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/library"
+                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-6 text-sm font-semibold text-text hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Public Library {isSignedIn ? "" : "(requires sign-in)"}
               </Link>
             </div>
           </div>

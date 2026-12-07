@@ -198,6 +198,37 @@ describe("Firestore Security Rules (Emulator Suite)", () => {
     // Server-controlled fields on users, subjects, usage, publishedPacks, progress, feedbackReports
     await assertFails(updateDoc(doc(dbA, "users", "userA"), { streakCount: 999 }));
     await assertFails(updateDoc(doc(dbA, "users", "userA"), { lastStudyDate: "2026-12-06" }));
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA"), { rightsAcceptedAt: new Date() })
+    );
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA"), { rightsVersion: "tampered" })
+    );
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA"), { deletionState: { status: "completed" } })
+    );
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA"), { deletedAt: new Date() })
+    );
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA"), { email: "spoofed@example.com" })
+    );
+    // Allowed owner profile update still succeeds when server fields are untouched
+    await assertSucceeds(updateDoc(doc(dbA, "users", "userA"), { displayName: "Alice Updated" }));
+    // Owner cannot set server-controlled consent/deletion fields on fresh user doc create
+    const dbFresh = testEnv.authenticatedContext("userFresh").firestore();
+    await assertFails(
+      setDoc(doc(dbFresh, "users", "userFresh"), {
+        displayName: "Fresh",
+        rightsAcceptedAt: new Date(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(dbFresh, "users", "userFresh"), {
+        displayName: "Fresh",
+        rightsAcceptedAt: null,
+      })
+    );
     await assertFails(deleteDoc(doc(dbA, "users", "userA")));
     await assertFails(
       setDoc(doc(dbA, "users", "userA", "usage", "2026-12-06"), { uploadsCount: 0 })
@@ -207,6 +238,15 @@ describe("Firestore Security Rules (Emulator Suite)", () => {
     );
     await assertFails(
       updateDoc(doc(dbA, "users", "userA", "subjects", "subj1"), { documentCount: 0 })
+    );
+    await assertFails(
+      updateDoc(doc(dbA, "users", "userA", "subjects", "subj1"), { publishedPackId: "pack1" })
+    );
+    await assertFails(
+      setDoc(doc(dbA, "users", "userA", "subjects", "subjPublishedSpoof"), {
+        name: "Spoof",
+        publishedPackId: "pack1",
+      })
     );
     await assertFails(
       updateDoc(doc(dbA, "users", "userA", "subjects", "subj1"), {

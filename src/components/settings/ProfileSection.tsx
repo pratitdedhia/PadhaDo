@@ -261,7 +261,7 @@ export function ProfileSection() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Your name"
-              className="min-h-[44px] w-full rounded-xl border border-border bg-bg pl-9 pr-3 text-sm text-text focus:border-accent focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-border bg-bg pl-9 pr-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
           </div>
           <button
@@ -292,7 +292,7 @@ export function ProfileSection() {
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             placeholder="New email address"
-            className="min-h-[44px] rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+            className="min-h-[44px] rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
           {hasPassword && (
             <input
@@ -302,7 +302,7 @@ export function ProfileSection() {
               value={emailPassword}
               onChange={(e) => setEmailPassword(e.target.value)}
               placeholder="Current password"
-              className="min-h-[44px] rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+              className="min-h-[44px] rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
           )}
         </div>
@@ -331,7 +331,7 @@ export function ProfileSection() {
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               placeholder="Current password"
-              className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <div>
               <input
@@ -343,7 +343,7 @@ export function ProfileSection() {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="New password (at least 8 characters)"
-                className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
               <PasswordStrengthMeter password={newPassword} email={user.email} />
             </div>
@@ -356,7 +356,7 @@ export function ProfileSection() {
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Confirm new password"
-              className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-border bg-bg px-3 text-sm text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <button
               type="submit"

@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { BookOpen, Globe, Loader2, Search, Users } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import { LibraryAuthGate } from "@/components/library/LibraryAuthGate";
 import {
   getCatchErrorMessage,
   getResponseErrorMessage,
@@ -16,7 +16,6 @@ import {
 import type { PublicPackDto } from "@/lib/library/allowlist";
 
 export function LibraryBrowserClient() {
-  const router = useRouter();
   const { user, loading: authLoading, configured, emailVerified, authedFetch } = useAuth();
 
   const [loading, setLoading] = useState(false);
@@ -73,14 +72,9 @@ export function LibraryBrowserClient() {
 
   useEffect(() => {
     if (!configured) {
-      router.replace("/login");
       return;
     }
-    if (authLoading) return;
-    if (!user) {
-      router.replace("/login?next=/library");
-      return;
-    }
+    if (authLoading || !user) return;
     let active = true;
     async function init() {
       if (!emailVerified || !active) return;
@@ -96,9 +90,10 @@ export function LibraryBrowserClient() {
     return () => {
       active = false;
     };
-  }, [authLoading, authedFetch, configured, emailVerified, router, sort, user]);
+  }, [authLoading, authedFetch, configured, emailVerified, sort, user]);
 
-  if (authLoading || !user) return <PageSkeleton />;
+  if (authLoading) return <PageSkeleton />;
+  if (!user) return <LibraryAuthGate nextPath="/library" />;
 
   return (
     <AppShell

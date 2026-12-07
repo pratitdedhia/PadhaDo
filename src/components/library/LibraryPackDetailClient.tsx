@@ -18,6 +18,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { AppShell } from "@/components/navigation/AppShell";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import { LibraryAuthGate } from "@/components/library/LibraryAuthGate";
 import { getSiteLegalConfig } from "@/lib/site-config";
 import {
   getCatchErrorMessage,
@@ -66,15 +67,7 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
   const [submittingCopyright, setSubmittingCopyright] = useState(false);
 
   useEffect(() => {
-    if (!configured) {
-      router.replace("/login");
-      return;
-    }
-    if (authLoading) return;
-    if (!user) {
-      router.replace(`/login?next=${encodeURIComponent(`/library/${packId}`)}`);
-      return;
-    }
+    if (!configured || authLoading || !user) return;
     if (!emailVerified) return;
 
     let active = true;
@@ -104,7 +97,7 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
     return () => {
       active = false;
     };
-  }, [authLoading, authedFetch, configured, emailVerified, packId, router, user, reloadTick]);
+  }, [authLoading, authedFetch, configured, emailVerified, packId, user, reloadTick]);
 
   async function handleImport() {
     setImporting(true);
@@ -186,7 +179,9 @@ export function LibraryPackDetailClient({ packId }: { packId: string }) {
     }
   }
 
-  if (authLoading || loading || !user) return <PageSkeleton />;
+  if (authLoading) return <PageSkeleton />;
+  if (!user) return <LibraryAuthGate nextPath={`/library/${packId}`} />;
+  if (loading) return <PageSkeleton />;
 
   return (
     <AppShell

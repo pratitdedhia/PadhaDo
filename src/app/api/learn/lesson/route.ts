@@ -3,10 +3,11 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { withApiErrorHandler } from "@/lib/security/api-error";
 import { requireAuthenticatedContext } from "@/lib/security/api-helpers";
 import {
-  checkDailyQuota,
-  consumeDailyQuota,
+  commitQuotaReservation,
   getEffectiveDailyCaps,
-  refundDailyQuota,
+  quotaExceededResponse,
+  refundQuotaReservation,
+  reserveMultipleDailyQuotas,
 } from "@/lib/security/rate-limit";
 import { getAIProvider, isGeminiConfigured } from "@/lib/ai/gemini";
 import { searchSubjectChunks, VectorIndexNotReadyError } from "@/lib/vector/search";
@@ -137,30 +138,25 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     );
   }
 
+  const idempotencyKey =
+    request.headers.get("x-idempotency-key") ||
+    request.headers.get("idempotency-key") ||
+    undefined;
+
   const dailyCaps = getEffectiveDailyCaps(ctx.user.emailVerified);
-  const [embedQuota, lessonQuota] = await Promise.all([
-    checkDailyQuota(
-      ctx.user.uid,
-      "embeddingCalls",
-      1,
-      dailyCaps.embeddingCalls
-    ),
-    checkDailyQuota(
-      ctx.user.uid,
-      "lessonGenerations",
-      1,
-      dailyCaps.lessonGenerations
-    ),
-  ]);
-  if (!embedQuota.allowed || !lessonQuota.allowed) {
-    return NextResponse.json(
-      { error: "Daily AI study limit reached. Please try again tomorrow." },
-      { status: 429 }
+  const [embedReservation, lessonReservation] = await reserveMultipleDailyQuotas(
+    ctx.user.uid,
+    [
+      { kind: "embeddingCalls", amount: 1, limit: dailyCaps.embeddingCalls },
+      { kind: "lessonGenerations", amount: 1, limit: dailyCaps.lessonGenerations },
+    ],
+    { idempotencyKey }
+  );
+  if (!embedReservation.allowed || !lessonReservation.allowed) {
+    return quotaExceededResponse(
+      "Daily AI study limit reached. Limits reset at 00:00 UTC."
     );
   }
-
-  let chargedEmbedding = false;
-  let chargedLesson = false;
 
   try {
     const ai = getAIProvider();
@@ -168,13 +164,6 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       (isLinked ? packData?.subjectName : subjectData.name) ?? "Subject"
     );
     const [queryVec] = await ai.embedText([`${subjectName}: ${topicTitle}`]);
-    await consumeDailyQuota(
-      ctx.user.uid,
-      "embeddingCalls",
-      1,
-      dailyCaps.embeddingCalls
-    );
-    chargedEmbedding = true;
 
     let retrieved = await searchSubjectChunks({
       db: ctx.db,
@@ -208,6 +197,8 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
         cachedAt: FieldValue.serverTimestamp(),
         expiresAt: Timestamp.fromMillis(Date.now() + INSUFFICIENT_LESSON_TTL_MS),
       });
+      await commitQuotaReservation(embedReservation);
+      await refundQuotaReservation(lessonReservation);
       return NextResponse.json({
         cached: false,
         lesson: { id: topicId, ...insufficientLesson, relatedPyq: topPyq },
@@ -244,14 +235,6 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
       schema: aiLessonOutputSchema,
     });
 
-    await consumeDailyQuota(
-      ctx.user.uid,
-      "lessonGenerations",
-      1,
-      dailyCaps.lessonGenerations
-    );
-    chargedLesson = true;
-
     const sourceCitations = buildSourceCitations(
       generated.citedChunkIndexes,
       relevantChunks,
@@ -283,6 +266,11 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
 
     await contentRef.collection("lessons").doc(topicId).set(lessonDoc);
 
+    await Promise.all([
+      commitQuotaReservation(embedReservation),
+      commitQuotaReservation(lessonReservation),
+    ]);
+
     return NextResponse.json({
       cached: false,
       lesson: {
@@ -299,12 +287,8 @@ export const POST = withApiErrorHandler(async function POST(request: NextRequest
     });
   } catch (err) {
     await Promise.all([
-      chargedEmbedding
-        ? refundDailyQuota(ctx.user.uid, "embeddingCalls", 1)
-        : Promise.resolve(0),
-      chargedLesson
-        ? refundDailyQuota(ctx.user.uid, "lessonGenerations", 1)
-        : Promise.resolve(0),
+      refundQuotaReservation(embedReservation),
+      refundQuotaReservation(lessonReservation),
     ]).catch(() => undefined);
 
     if (err instanceof VectorIndexNotReadyError) {

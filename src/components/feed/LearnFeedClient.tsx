@@ -802,18 +802,18 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                   type="button"
                   disabled={offlineMode}
                   onClick={() => handleProgressAction("mark_revision")}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-900 dark:text-amber-200 disabled:opacity-50"
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-900 dark:text-amber-200 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <RotateCcw className="h-4 w-4" />
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   Need revision
                 </button>
                 <button
                   type="button"
                   disabled={offlineMode}
                   onClick={() => handleProgressAction("mark_known")}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-accent-fg disabled:opacity-50"
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-accent-fg disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <Check className="h-4 w-4" />
+                  <Check className="h-4 w-4" aria-hidden="true" />
                   I know this
                 </button>
               </div>
@@ -823,24 +823,26 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                   <button
                     type="button"
                     disabled={offlineMode}
+                    aria-pressed={Boolean(currentTopic.liked)}
                     onClick={() => handleProgressAction("toggle_like")}
                     aria-label={currentTopic.liked ? "Unlike topic" : "Like topic"}
-                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                       currentTopic.liked ? "bg-rose-500/15 text-rose-400" : "bg-bg text-text-muted"
                     }`}
                   >
-                    <Heart className="h-4 w-4" />
+                    <Heart className="h-4 w-4" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     disabled={offlineMode}
+                    aria-pressed={Boolean(currentTopic.saved)}
                     onClick={() => handleProgressAction("toggle_save")}
                     aria-label={currentTopic.saved ? "Remove from saved" : "Save offline"}
-                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                       currentTopic.saved ? "bg-accent/15 text-accent" : "bg-bg text-text-muted"
                     }`}
                   >
-                    <Bookmark className="h-4 w-4" />
+                    <Bookmark className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -850,9 +852,9 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                     disabled={currentIdx === 0}
                     onClick={goPrev}
                     aria-label="Previous card"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-bg text-text disabled:opacity-35"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-bg text-text disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
-                    <ChevronUp className="h-5 w-5" />
+                    <ChevronUp className="h-5 w-5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"

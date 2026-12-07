@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  INVALID_EXAM_DATE_MESSAGE,
+  isValidCalendarDate,
+} from "@/lib/validation/dates";
 
 export const createSubjectSchema = z.object({
   name: z
@@ -8,7 +12,8 @@ export const createSubjectSchema = z.object({
     .max(80, "Subject name must be 80 characters or fewer"),
   examDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid exam date format")
+    .trim()
+    .refine(isValidCalendarDate, INVALID_EXAM_DATE_MESSAGE)
     .optional()
     .nullable(),
 });

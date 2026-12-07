@@ -12,6 +12,10 @@ const mockState = vi.hoisted(() => ({
   checkDailyQuota: vi.fn(),
   consumeDailyQuota: vi.fn(),
   refundDailyQuota: vi.fn(),
+  reserveDailyQuota: vi.fn(),
+  reserveMultipleDailyQuotas: vi.fn(),
+  commitQuotaReservation: vi.fn(),
+  refundQuotaReservation: vi.fn(),
 }));
 
 vi.mock("@/lib/security/api-helpers", () => ({
@@ -64,6 +68,16 @@ vi.mock("@/lib/security/rate-limit", () => {
     checkDailyQuota: mockState.checkDailyQuota,
     consumeDailyQuota: mockState.consumeDailyQuota,
     refundDailyQuota: mockState.refundDailyQuota,
+    reserveDailyQuota: mockState.reserveDailyQuota,
+    reserveMultipleDailyQuotas: mockState.reserveMultipleDailyQuotas,
+    commitQuotaReservation: mockState.commitQuotaReservation,
+    refundQuotaReservation: mockState.refundQuotaReservation,
+    QUOTA_EXCEEDED_CODE: "QUOTA_EXCEEDED",
+    quotaExceededResponse: (msg = "Daily limit reached") =>
+      new Response(JSON.stringify({ error: msg, code: "QUOTA_EXCEEDED" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      }),
   };
 });
 
@@ -80,6 +94,35 @@ describe("Review finding integrations & routes", () => {
     mockState.checkDailyQuota.mockResolvedValue({ allowed: true, used: 0, limit: 100 });
     mockState.consumeDailyQuota.mockResolvedValue({ allowed: true, used: 1 });
     mockState.refundDailyQuota.mockResolvedValue(0);
+    mockState.reserveDailyQuota.mockImplementation(
+      async (uid: string, kind: string, amount: number, limit = 100) => ({
+        id: `res_${kind}`,
+        uid,
+        dateKey: "2026-12-07",
+        kind,
+        amount,
+        limit,
+        used: amount,
+        allowed: true,
+        charged: true,
+      })
+    );
+    mockState.reserveMultipleDailyQuotas.mockImplementation(
+      async (uid: string, items: Array<{ kind: string; amount: number; limit?: number }>) =>
+        items.map((it) => ({
+          id: `res_${it.kind}`,
+          uid,
+          dateKey: "2026-12-07",
+          kind: it.kind,
+          amount: it.amount,
+          limit: it.limit ?? 100,
+          used: it.amount,
+          allowed: true,
+          charged: true,
+        }))
+    );
+    mockState.commitQuotaReservation.mockResolvedValue(undefined);
+    mockState.refundQuotaReservation.mockResolvedValue(0);
   });
 
   it("Item 3: skips AI when no chunk meets minimum similarity threshold", async () => {

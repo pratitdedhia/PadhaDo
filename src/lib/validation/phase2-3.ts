@@ -1,60 +1,123 @@
 import { z } from "zod";
+import {
+  MAX_OCR_BATCH_BASE64_CHARS,
+  MAX_OCR_IMAGE_BASE64_CHARS,
+  MAX_PAGES_PER_BATCH,
+} from "@/lib/ingestion/batch-limits";
 
 export const firestoreIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{6,128}$/, "Invalid identifier");
 
-export const processBatchSchema = z.object({
-  subjectId: firestoreIdSchema,
-  batchIndex: z.number().int().min(0).max(500),
-  totalBatches: z.number().int().min(1).max(500),
-  totalPages: z.number().int().min(1).max(2000),
-  chunkOffset: z.number().int().min(0).max(50000),
-  isFinalBatch: z.boolean(),
-  pages: z
-    .array(
-      z.object({
-        pageNumber: z.number().int().min(1).max(2000),
-        text: z.string().max(40000),
-        headingHint: z.string().max(160).optional().nullable(),
-        ocrImageBase64: z.string().max(3_500_000).optional().nullable(),
-        ocrMimeType: z
-          .enum(["image/jpeg", "image/png", "image/webp"])
-          .optional()
-          .nullable(),
-      })
-    )
-    .min(1)
-    .max(10),
-});
+export const processBatchSchema = z
+  .object({
+    subjectId: firestoreIdSchema,
+    batchIndex: z.number().int().min(0).max(500),
+    totalBatches: z.number().int().min(1).max(500),
+    totalPages: z.number().int().min(1).max(2000),
+    chunkOffset: z.number().int().min(0).max(50000),
+    isFinalBatch: z.boolean(),
+    pages: z
+      .array(
+        z.object({
+          pageNumber: z.number().int().min(1).max(2000),
+          text: z.string().max(40000),
+          headingHint: z.string().max(160).optional().nullable(),
+          ocrImageBase64: z
+            .string()
+            .max(
+              MAX_OCR_IMAGE_BASE64_CHARS,
+              "Individual scanned page exceeds the maximum upload size."
+            )
+            .optional()
+            .nullable(),
+          ocrMimeType: z
+            .enum(["image/jpeg", "image/png", "image/webp"])
+            .optional()
+            .nullable(),
+        })
+      )
+      .min(1)
+      .max(MAX_PAGES_PER_BATCH),
+  })
+  .superRefine((val, ctx) => {
+    const totalOcrChars = val.pages.reduce(
+      (sum, page) => sum + (page.ocrImageBase64 ? page.ocrImageBase64.length : 0),
+      0
+    );
+    if (totalOcrChars > MAX_OCR_BATCH_BASE64_CHARS) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Combined scanned images in one batch exceed the request size limit. Send fewer pages per batch.",
+      });
+    }
+  });
 
-export const aiTopicOutlineSchema = z.object({
-  units: z
-    .array(
-      z.object({
-        title: z.string().trim().min(1).max(160),
-        chapters: z
-          .array(
-            z.object({
-              title: z.string().trim().min(1).max(160),
-              topics: z
-                .array(
-                  z.object({
-                    title: z.string().trim().min(1).max(160),
-                    estimatedMinutes: z.number().int().min(1).max(60).default(3),
-                  })
-                )
-                .min(1)
-                .max(25),
-            })
-          )
-          .min(1)
-          .max(15),
-      })
-    )
-    .min(1)
-    .max(15),
-});
+export const TOPIC_OUTLINE_LIMITS = {
+  maxUnits: 10,
+  maxChapters: 40,
+  maxTopics: 120,
+  maxTotalNodes: 170,
+} as const;
+
+export const aiTopicOutlineSchema = z
+  .object({
+    units: z
+      .array(
+        z.object({
+          title: z.string().trim().min(1).max(160),
+          chapters: z
+            .array(
+              z.object({
+                title: z.string().trim().min(1).max(160),
+                topics: z
+                  .array(
+                    z.object({
+                      title: z.string().trim().min(1).max(160),
+                      estimatedMinutes: z.number().int().min(1).max(60).default(3),
+                    })
+                  )
+                  .min(1)
+                  .max(15),
+              })
+            )
+            .min(1)
+            .max(10),
+        })
+      )
+      .min(1)
+      .max(TOPIC_OUTLINE_LIMITS.maxUnits),
+  })
+  .superRefine((val, ctx) => {
+    let chapterCount = 0;
+    let topicCount = 0;
+    for (const u of val.units) {
+      chapterCount += u.chapters.length;
+      for (const c of u.chapters) {
+        topicCount += c.topics.length;
+      }
+    }
+    const totalNodes = val.units.length + chapterCount + topicCount;
+    if (chapterCount > TOPIC_OUTLINE_LIMITS.maxChapters) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Generated outline exceeds maximum of ${TOPIC_OUTLINE_LIMITS.maxChapters} chapters.`,
+      });
+    }
+    if (topicCount > TOPIC_OUTLINE_LIMITS.maxTopics) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Generated outline exceeds maximum of ${TOPIC_OUTLINE_LIMITS.maxTopics} topics.`,
+      });
+    }
+    if (totalNodes > TOPIC_OUTLINE_LIMITS.maxTotalNodes) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Generated outline exceeds maximum of ${TOPIC_OUTLINE_LIMITS.maxTotalNodes} total items.`,
+      });
+    }
+  });
 
 export const topicMutationSchema = z.discriminatedUnion("action", [
   z.object({
