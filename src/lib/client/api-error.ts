@@ -45,6 +45,9 @@ export function formatParsedApiError(err: ParsedApiError): string {
   if (err.requestId && !err.message.includes(err.requestId)) {
     return `${err.message} (Code: ${err.requestId})`;
   }
+  if (!err.requestId && err.code) {
+    return `${err.message} (${err.code})`;
+  }
   return err.message;
 }
 

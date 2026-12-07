@@ -140,5 +140,12 @@ describe("Item 1: API error wrapper & client friendly error formatting", () => {
     expect(getCatchErrorMessage(fetchErr, "creating subject")).toContain(
       "Network error"
     );
+
+    const htmlErrRes = new Response("<html>500 Error</html>", {
+      status: 500,
+      headers: { "Content-Type": "text/html" },
+    });
+    const htmlParsed = await readApiError(htmlErrRes, "Could not create subject.");
+    expect(formatParsedApiError(htmlParsed)).toBe("Could not create subject. (HTTP_500)");
   });
 });

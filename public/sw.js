@@ -1,9 +1,5 @@
-const CACHE_NAME = "padhado-shell-v1";
+const CACHE_NAME = "padhado-shell-v2";
 const SHELL_ASSETS = [
-  "/",
-  "/dashboard",
-  "/progress",
-  "/settings",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -34,18 +30,24 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache authenticated API responses
-  if (url.pathname.startsWith("/api/")) return;
+  // Never intercept API routes or HTML page navigations (avoids serving stale PageSkeleton shells)
+  if (url.pathname.startsWith("/api/") || request.mode === "navigate") {
+    return;
+  }
+
+  const isStaticAsset =
+    url.pathname.startsWith("/_next/static/") || SHELL_ASSETS.includes(url.pathname);
+  if (!isStaticAsset) return;
 
   event.respondWith(
     fetch(request)
       .then((res) => {
-        if (res.ok && (url.pathname.startsWith("/_next/static/") || SHELL_ASSETS.includes(url.pathname))) {
+        if (res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
         return res;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("/dashboard")))
+      .catch(() => caches.match(request))
   );
 });
