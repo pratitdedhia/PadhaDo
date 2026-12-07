@@ -473,7 +473,7 @@ export function UploadClient({ subjectId }: { subjectId: string }) {
     >
       <div className="space-y-4">
         <AnalysisExplainerCard defaultOpen={documents.length === 0} />
-        <UsageMeter compact />
+        <UsageMeter compact showRulesSummary />
         <div
           role="tablist"
           aria-label="Document type"

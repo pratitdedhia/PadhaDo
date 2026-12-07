@@ -124,7 +124,7 @@ export function getFirebaseStorage(): FirebaseStorage | null {
 export function initAppCheckIfConfigured(): AppCheck | null {
   if (typeof window === "undefined") return null;
   if (cachedAppCheck) return cachedAppCheck;
-  const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
+  const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim();
   const app = getFirebaseAppInstance();
   if (!app || !siteKey) return null;
 

@@ -13,7 +13,7 @@ const SLIDES = [
   {
     icon: Flame,
     title: "See what actually repeats",
-    body: "StudyReels maps every past question to your syllabus and ranks high-weightage topics.",
+    body: "PadhaDo maps every past question to your syllabus and ranks high-weightage topics.",
   },
   {
     icon: Sparkles,

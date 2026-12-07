@@ -25,6 +25,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { MasteryRing } from "@/components/ui/MasteryRing";
 import { QuizCard, type QuizData } from "@/components/feed/QuizCard";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import { useModalAccessibility } from "@/lib/client/use-modal-a11y";
 import {
   getCatchErrorMessage,
   getResponseErrorMessage,
@@ -100,6 +101,11 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
   const [reportReason, setReportReason] = useState("Inaccurate explanation");
   const [reportDetails, setReportDetails] = useState("");
   const [reportSent, setReportSent] = useState(false);
+  const reportDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeReportModal = useCallback(() => {
+    setReportOpen(false);
+  }, []);
+  useModalAccessibility(reportOpen, reportDialogRef, closeReportModal);
 
   const isCram = searchParams.get("cram") === "1";
   const cramHours = Number(searchParams.get("hours") || "6");
@@ -416,13 +422,26 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (reportOpen || activeQuiz) return;
+      const target = e.target as HTMLElement | null;
+      const isTextControl =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (isTextControl) return;
+
+      const isInteractive =
+        target instanceof HTMLButtonElement ||
+        target instanceof HTMLAnchorElement ||
+        target?.getAttribute("role") === "button";
+
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         goNext();
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
         goPrev();
-      } else if (e.key === " " && currentTopic) {
+      } else if (e.key === " " && currentTopic && !isInteractive) {
         e.preventDefault();
         setFlippedMap((prev) => ({ ...prev, [currentTopic.id]: !prev[currentTopic.id] }));
       }
@@ -587,7 +606,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                 Offline
               </span>
             )}
-            <span>
+            <span aria-live="polite" aria-atomic="true">
               {currentIdx + 1}/{feedTopics.length} • ~{minutesLeft} min left
             </span>
           </div>
@@ -646,15 +665,16 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
+                  aria-pressed={isFlipped}
                   onClick={() =>
                     setFlippedMap((prev) => ({
                       ...prev,
                       [currentTopic.id]: !prev[currentTopic.id],
                     }))
                   }
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   {isFlipped ? "Showing: Exam answer (tap to flip)" : "Explain simply (tap to flip)"}
                 </button>
 
@@ -664,20 +684,20 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                       type="button"
                       onClick={toggleSpeech}
                       aria-label={speaking ? "Pause narration" : "Listen to card"}
-                      className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-border bg-bg px-2.5 text-xs font-medium text-text"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-border bg-bg px-2.5 text-xs font-medium text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                       {speaking ? (
-                        <Pause className="h-3.5 w-3.5 text-accent" />
+                        <Pause className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
                       ) : (
-                        <Play className="h-3.5 w-3.5" />
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      <Volume2 className="h-3.5 w-3.5 text-text-muted" />
+                      <Volume2 className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={cycleSpeechRate}
                       aria-label={`Change narration speed (currently ${speechRate}x)`}
-                      className={`min-h-[40px] rounded-xl border px-2 text-xs font-semibold ${
+                      className={`min-h-[44px] min-w-[44px] rounded-xl border px-2.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                         speechRate !== 1
                           ? "border-accent/40 bg-accent/10 text-accent"
                           : "border-border bg-bg text-text-muted"
@@ -765,7 +785,7 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
                     <button
                       type="button"
                       onClick={() => setReportOpen(true)}
-                      className="inline-flex min-h-[36px] items-center gap-1 text-text-muted hover:text-rose-400"
+                      className="inline-flex min-h-[44px] items-center gap-1 text-text-muted hover:text-rose-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                       <Flag className="h-3 w-3" />
                       Report mistake
@@ -857,8 +877,15 @@ export function LearnFeedClient({ subjectId }: { subjectId: string }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="report-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeReportModal();
+          }}
         >
-          <div className="w-full max-w-md rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl">
+          <div
+            ref={reportDialogRef}
+            tabIndex={-1}
+            className="w-full max-w-md rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl focus:outline-none"
+          >
             <div className="mb-3 flex items-center justify-between">
               <h2 id="report-title" className="text-base font-bold">
                 Report a mistake

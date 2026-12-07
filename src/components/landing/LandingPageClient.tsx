@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { InteractiveSampleDemo } from "@/components/landing/InteractiveSampleDemo";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
   DAILY_CAPS,
@@ -101,7 +102,7 @@ const FAQS = [
   },
   {
     q: "How much can I upload?",
-    a: `You can keep up to ${MAX_FILES_PER_SUBJECT} files per subject (up to ${MAX_FILE_SIZE_MB} MB each). Verified accounts get ${DAILY_CAPS.uploadsCount} file uploads, ${DAILY_CAPS.ocrPages} scanned pages, and ${DAILY_CAPS.lessonGenerations} AI lessons/quizzes per day (new unverified accounts start at half: ${UNVERIFIED_DAILY_CAPS.uploadsCount} uploads, ${UNVERIFIED_DAILY_CAPS.ocrPages} scanned pages, and ${UNVERIFIED_DAILY_CAPS.lessonGenerations} AI lessons/quizzes daily).`,
+    a: `You can keep up to ${MAX_FILES_PER_SUBJECT} files per subject (up to ${MAX_FILE_SIZE_MB} MB each). Verified accounts get ${DAILY_CAPS.uploadsCount} file uploads, ${DAILY_CAPS.ocrPages} scanned pages, ${DAILY_CAPS.lessonGenerations} AI lessons/quizzes, and ${DAILY_CAPS.publishesCount} Public Library publishes per day (new unverified accounts start at half: ${UNVERIFIED_DAILY_CAPS.uploadsCount} uploads, ${UNVERIFIED_DAILY_CAPS.ocrPages} scanned pages, and ${UNVERIFIED_DAILY_CAPS.lessonGenerations} AI lessons/quizzes daily). Daily allowances reset automatically at midnight UTC (00:00 UTC).`,
   },
   {
     q: "Storage & limits — are my original files kept on servers?",
@@ -329,11 +330,14 @@ export function LandingPageClient() {
                   <span className="text-text-muted">Unit3_Notes.pdf, p. 14</span>
                 </div>
 
-                {/* Flip + Thumb Controls */}
+                {/* Visual Mockup Action Link -> Interactive Demo */}
                 <div className="mt-4 flex items-center justify-between gap-2">
-                  <span className="inline-flex min-h-[36px] items-center rounded-xl border border-border bg-bg px-3 text-xs font-semibold text-text">
-                    Tap to flip: Exam answer
-                  </span>
+                  <a
+                    href="#sample-demo"
+                    className="inline-flex min-h-[44px] items-center rounded-xl border border-border bg-bg px-3 text-xs font-semibold text-text hover:border-accent/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    Sample preview • Try interactive demo
+                  </a>
                   <div className="flex items-center gap-1.5 text-text-muted">
                     <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-bg">
                       <Heart className="h-4 w-4 text-accent" />
@@ -376,6 +380,9 @@ export function LandingPageClient() {
             </div>
           </div>
         </section>
+
+        {/* Interactive Sample Product Demo (Static, No Sign-In Required) */}
+        <InteractiveSampleDemo isSignedIn={isSignedIn} />
 
         {/* c) How It Works (4 Steps) */}
         <section id="how-it-works" className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
@@ -537,19 +544,27 @@ export function LandingPageClient() {
                 >
                   <button
                     type="button"
+                    id={`faq-btn-${idx}`}
                     aria-expanded={isOpen}
+                    aria-controls={`faq-panel-${idx}`}
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="flex min-h-[52px] w-full items-center justify-between gap-4 px-5 py-3.5 text-left text-base font-semibold"
+                    className="flex min-h-[52px] w-full items-center justify-between gap-4 px-5 py-3.5 text-left text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   >
                     <span>{item.q}</span>
                     <ChevronDown
                       className={`h-5 w-5 shrink-0 text-text-muted transition-transform ${
                         isOpen ? "rotate-180" : ""
                       }`}
+                      aria-hidden="true"
                     />
                   </button>
                   {isOpen && (
-                    <div className="border-t border-border px-5 py-4 text-sm leading-relaxed text-text-muted">
+                    <div
+                      id={`faq-panel-${idx}`}
+                      role="region"
+                      aria-labelledby={`faq-btn-${idx}`}
+                      className="border-t border-border px-5 py-4 text-sm leading-relaxed text-text-muted"
+                    >
                       {item.a}
                     </div>
                   )}

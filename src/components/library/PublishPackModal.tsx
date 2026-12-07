@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { VerifiedEmailBanner } from "@/components/auth/VerifiedEmailBanner";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
+import { useModalAccessibility } from "@/lib/client/use-modal-a11y";
 import {
   getCatchErrorMessage,
   getResponseErrorMessage,
@@ -64,6 +65,8 @@ export function PublishPackModal({
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewTick, setPreviewTick] = useState(0);
+  const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+  useModalAccessibility(open, dialogPanelRef, onClose);
 
   const [title, setTitle] = useState(`${subjectName} Complete Study Pack`);
   const [university, setUniversity] = useState("");
@@ -195,14 +198,21 @@ export function PublishPackModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Publish to Public Library"
+      aria-labelledby="publish-pack-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
     >
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl space-y-4">
+      <div
+        ref={dialogPanelRef}
+        tabIndex={-1}
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl space-y-4 focus:outline-none"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Globe className="h-5 w-5 text-accent" />
-            <h2 className="text-base font-bold">
+            <Globe className="h-5 w-5 text-accent" aria-hidden="true" />
+            <h2 id="publish-pack-title" className="text-base font-bold">
               {preview?.existingPack
                 ? `Update Library Pack (v${preview.existingPack.version})`
                 : "Publish to Public Library"}
@@ -212,9 +222,9 @@ export function PublishPackModal({
             type="button"
             onClick={onClose}
             aria-label="Close publish dialog"
-            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-border text-text-muted hover:text-text"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 

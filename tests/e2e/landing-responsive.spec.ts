@@ -105,4 +105,40 @@ test.describe("PadhaDo Landing Page Responsive & Accessibility Checks", () => {
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to home" })).toBeVisible();
   });
+
+  test("interactive public sample demo works without signing in", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+
+    const flipBtn = page.getByRole("button", {
+      name: /Simple mode \(tap to flip to exam answer\)/i,
+    });
+    await flipBtn.scrollIntoViewIfNeeded();
+    await expect(flipBtn).toBeVisible();
+    await flipBtn.focus();
+    await page.keyboard.press("Enter");
+
+    const flippedBtn = page.getByRole("button", {
+      name: /Exam answer mode \(tap to explain simply\)/i,
+    });
+    await expect(flippedBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Exam-ready bullet answer")).toBeVisible();
+
+    await page.getByRole("button", { name: "Next card" }).click();
+    await expect(
+      page.getByRole("heading", { name: /Strict Two-Phase Locking/i })
+    ).toBeVisible();
+
+    await page.getByRole("tab", { name: /Sample quiz/i }).click();
+    await page
+      .getByRole("button", { name: "X must be a superkey of the relation" })
+      .click();
+    await expect(page.getByText(/Score so far: 1\/2/i)).toBeVisible();
+
+    await page.goto("/contact");
+    await expect(
+      page.getByText("Direct email contact has not been published for this deployment yet.")
+    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Public Library" })).toBeVisible();
+  });
 });

@@ -52,16 +52,12 @@ Mobile-first PWA where students upload their college notes and past-year questio
      npx firebase-tools deploy --only firestore:rules,firestore:indexes --project padhado-ed5b3
      ```
    - **Firestore TTL Policy for Rate Limits**: in Google Cloud / Firebase Console (**Firestore → Time-to-live**), create a TTL policy on collection group `_rateLimits` targeting field `expiresAt` so expired rate-limit bucket documents are automatically purged.
-   - **App Check (reCAPTCHA v3)** *(strongly recommended / required for production hardening)*:
-     1. Open [Google reCAPTCHA Admin Console](https://www.google.com/recaptcha/admin/create), choose **Score based (v3)**, add your production domain(s) (and `localhost` for testing if needed), and copy both the **Site key** and **Secret key**.
+   - **App Check (reCAPTCHA v3)** *(strongly recommended — roll out in two steps so live users are never locked out)*:
+     1. Open [Google reCAPTCHA Admin Console](https://www.google.com/recaptcha/admin/create), choose **Score based (v3)**, add your production domain(s) (and `localhost` for local testing if needed), and copy both the **Site key** and **Secret key**.
      2. In **Firebase Console → Build → App Check → Apps**, register your PadhaDo web app with **reCAPTCHA v3**, paste the reCAPTCHA **Secret key**, and set a token TTL (e.g. `1 hour`).
-     3. In **Firebase Console → Build → App Check → APIs**, click **Enforce** on **Cloud Firestore** and **Authentication**.
-     4. Set both environment variables in your production host (and `.env.local` for testing):
-        ```env
-        NEXT_PUBLIC_RECAPTCHA_SITE_KEY=<your-recaptcha-v3-site-key>
-        APP_CHECK_ENFORCED=true
-        ```
-        In production, if `APP_CHECK_ENFORCED` is not `"true"`, server startup emits a prominent security warning in logs.
+     3. **Step A (Client tokens first — keep `APP_CHECK_ENFORCED=false`)**: Set `NEXT_PUBLIC_RECAPTCHA_SITE_KEY=<your-recaptcha-v3-site-key>` in Vercel Project Settings → Environment Variables, redeploy, and verify in **Firebase Console → Build → App Check → APIs** that requests begin showing verified App Check tokens. (`NEXT_PUBLIC_*` keys are baked into the client bundle at build time, so a redeploy is required after setting it.)
+     4. **Step B (Enforce only after Step A is verified)**: In Vercel Project Settings → Environment Variables, set `APP_CHECK_ENFORCED=true` and redeploy; then in **Firebase Console → Build → App Check → APIs**, click **Enforce** on **Cloud Firestore** and **Authentication**. Enabling `APP_CHECK_ENFORCED=true` before `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` is active on clients will reject authenticated requests with `401`.
+     5. In production, if `APP_CHECK_ENFORCED` is not `"true"`, server startup emits a prominent security warning in logs.
    - **Admin Moderator Claims**:
      Assign moderator custom claims strictly from the server CLI (never from web UI):
      ```bash

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,6 +18,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { ActionErrorBanner } from "@/components/ui/ActionErrorBanner";
 import { AppShell } from "@/components/navigation/AppShell";
+import { useModalAccessibility } from "@/lib/client/use-modal-a11y";
 import {
   getCatchErrorMessage,
   getResponseErrorMessage,
@@ -49,6 +50,12 @@ export function SubjectsHomeClient() {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const subjectDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeSheet = useCallback(() => {
+    setSheetOpen(false);
+    setError(null);
+  }, []);
+  useModalAccessibility(sheetOpen, subjectDialogRef, closeSheet);
 
   useEffect(() => {
     if (!configured) {
@@ -328,22 +335,26 @@ export function SubjectsHomeClient() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-subject-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeSheet();
+          }}
         >
-          <div className="w-full max-w-lg rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl">
+          <div
+            ref={subjectDialogRef}
+            tabIndex={-1}
+            className="w-full max-w-lg rounded-t-3xl border border-border bg-surface p-5 sm:rounded-3xl focus:outline-none"
+          >
             <div className="mb-4 flex items-center justify-between">
               <h2 id="create-subject-title" className="text-lg font-bold">
                 Add a Subject
               </h2>
               <button
                 type="button"
-                onClick={() => {
-                  setSheetOpen(false);
-                  setError(null);
-                }}
+                onClick={closeSheet}
                 aria-label="Close"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-text-muted hover:bg-surface-elevated"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-text-muted hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                <X className="h-5 w-5" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
@@ -361,7 +372,7 @@ export function SubjectsHomeClient() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g., DBMS, Computer Networks"
-                  className="min-h-[48px] w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text placeholder:text-text-muted focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
               </div>
 
@@ -374,7 +385,7 @@ export function SubjectsHomeClient() {
                   type="date"
                   value={examDate}
                   onChange={(e) => setExamDate(e.target.value)}
-                  className="min-h-[48px] w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text focus:border-accent focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
               </div>
 

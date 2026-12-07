@@ -10,16 +10,20 @@ import {
   readApiError,
 } from "@/lib/client/api-error";
 
-describe("Item 0: /api/health resilience & engine configuration", () => {
-  it("returns only non-secret booleans and nodeVersion and never throws", async () => {
+describe("Item 0: /api/health resilience & minimal public surface", () => {
+  it("returns minimal readiness JSON without operational internals or secrets", async () => {
     const res = await healthGet();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(typeof body.ok).toBe("boolean");
-    expect(typeof body.adminConfigured).toBe("boolean");
-    expect(typeof body.clientConfigured).toBe("boolean");
-    expect(typeof body.nodeVersion).toBe("string");
-    expect(typeof body.appCheckEnforced).toBe("boolean");
+    expect(body.ok).toBe(true);
+    expect(body.status).toBe("ok");
+
+    // Must not expose internal configuration or runtime details publicly
+    expect(body).not.toHaveProperty("adminConfigured");
+    expect(body).not.toHaveProperty("clientConfigured");
+    expect(body).not.toHaveProperty("nodeVersion");
+    expect(body).not.toHaveProperty("appCheckEnforced");
 
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("PRIVATE KEY");

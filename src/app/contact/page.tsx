@@ -99,15 +99,59 @@ export default function ContactPage() {
                 </a>
               </p>
             ) : (
-              <p className="text-xs">
-                Direct email contact has not been published for this deployment yet. Signed-in
-                users can report packs directly in the Public Library or export/delete account data
-                in{" "}
-                <Link href="/settings" className="text-accent underline underline-offset-2">
-                  Settings
-                </Link>
-                .
-              </p>
+              <div className="space-y-3 text-xs leading-relaxed">
+                <p className="text-text-muted">
+                  Direct operator email contact has not been configured for this
+                  deployment yet. While an inbox address is being added, use these
+                  built-in support and moderation tools:
+                </p>
+                <ul className="space-y-2 text-text">
+                  <li>
+                    <span className="font-semibold">Lesson mistakes &amp; feedback:</span>{" "}
+                    Open any subject from{" "}
+                    <Link
+                      href="/dashboard"
+                      className="text-accent underline underline-offset-2"
+                    >
+                      Dashboard
+                    </Link>{" "}
+                    and use <span className="font-medium">Report mistake</span> on the
+                    lesson card.
+                  </li>
+                  <li>
+                    <span className="font-semibold">
+                      Public Library &amp; copyright reports:
+                    </span>{" "}
+                    Open a shared pack in{" "}
+                    <Link
+                      href="/library"
+                      className="text-accent underline underline-offset-2"
+                    >
+                      Public Library
+                    </Link>{" "}
+                    to submit a moderation or copyright report, or review takedown
+                    steps on the{" "}
+                    <Link
+                      href="/terms#copyright"
+                      className="text-accent underline underline-offset-2"
+                    >
+                      Terms page
+                    </Link>
+                    .
+                  </li>
+                  <li>
+                    <span className="font-semibold">Privacy, export &amp; deletion:</span>{" "}
+                    Export your notes or delete your account anytime in{" "}
+                    <Link
+                      href="/settings"
+                      className="text-accent underline underline-offset-2"
+                    >
+                      Settings
+                    </Link>
+                    .
+                  </li>
+                </ul>
+              </div>
             )}
             {config.grievanceAddress && (
               <p>
